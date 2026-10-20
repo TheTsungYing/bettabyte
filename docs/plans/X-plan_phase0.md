@@ -2,7 +2,7 @@
 
 - **基準**：`e59d395`（基礎架構）
 - **目標**：把現有骨架放進 Lively 實測平台行為和資源用量，把結論寫進文件。驗收標準見 [roadmap 階段 0](../roadmap.md#0-技術驗證)。
-- **狀態**：已核准，進行中
+- **狀態**：已完成（`X-` 前綴）
 
 ## 分工
 
@@ -53,7 +53,7 @@
 
 ## 3. 測試清單
 
-寫在 [phase0-checklist.md](phase0-checklist.md)，每項有「操作」「看什麼」「結果」欄，主人直接填結果。涵蓋：
+寫在 [X-phase0-checklist.md](X-phase0-checklist.md)，每項有「操作」「看什麼」「結果」欄，主人直接填結果。涵蓋：
 
 1. **準備**：`npm run package` 匯入 zip；開啟 `showDebug`。
 2. **資源用量**（面板關閉時量）：閒置、滑鼠在桌面上持續移動、全螢幕暫停中，各量 30 秒的 CPU、RAM、GPU。另外量一次 fpsCap 60 和 renderScale 0.5 的差異。
@@ -79,3 +79,11 @@
 
 - 量測腳本要做。
 - 階段 0 完成後打 tag `v0.0.0`。
+
+## 執行結果
+
+- 主人同意後，由代理用 winget 安裝 Lively 2.2.1.0，以命令列、注入的滑鼠輸入、截圖和 DevTools Protocol 自動跑完清單。主人只做了「鎖定畫面後重新登入」。
+- 沒做的項目：在 Lively 介面上拖曳 slider（Lively 主視窗不接受模擬點擊；屬性改用 `setprop` 測）、真正的全螢幕遊戲或影片（以無邊框全螢幕視窗代替）、重新開機（`CefDiskCache` 開啟時資料在 `%LOCALAPPDATA%`，結論同重啟 Lively）。
+- 結論寫在 [pitfalls/lively.md](../pitfalls/lively.md) 和 [pitfalls/performance.md](../pitfalls/performance.md)。roadmap 新增待決事項「長期保存」，「多螢幕」改列為已決事項。
+- 測試結束後，Lively 已還原成安裝時的設定，沒有套用任何桌布，也沒有在執行。
+

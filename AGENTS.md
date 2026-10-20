@@ -31,7 +31,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 
 邊界由工具強制：Biome `noRestrictedImports` 和 `src/sim/tsconfig.json`（不含 DOM 型別）。lint 或 typecheck 因越界而失敗時，修正方式是把那段邏輯搬到正確的層，而不是放寬規則。原因見 ADR 0001。
 
-除錯用的網址參數：`?debug` 顯示除錯面板；`?seed=N` 固定魚的種子。沒有指定時，種子會存在 localStorage，每次啟動都是同一條魚。
+除錯用的網址參數：`?debug` 顯示除錯面板；`?seed=N` 固定魚的種子。沒有指定時，種子會存在 localStorage；但 Lively 預設每次重啟都會清空 localStorage，見 `docs/pitfalls/lively.md`。
 
 ## 硬規則
 
@@ -48,6 +48,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 | 主題 | 檔案 | 何時讀 |
 |---|---|---|
 | Lively | `docs/pitfalls/lively.md` | 動到 Lively 橋接、`lively/*.json`、打包流程，或在 Lively 裡測試時 |
+| 效能 | `docs/pitfalls/performance.md` | 量 CPU／RAM／GPU、判斷新效果是否符合資源目標、調整幀率或解析度時 |
 | 工具鏈 | `docs/pitfalls/toolchain.md` | 升級或新增 TS／Vite／Vitest／Biome，或調整 tsconfig、biome.json 時 |
 | 格式說明 | `docs/pitfalls/README.md` | 新增雷區時 |
 
