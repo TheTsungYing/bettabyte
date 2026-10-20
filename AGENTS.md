@@ -1,0 +1,91 @@
+# AGENTS.md
+
+BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態桌布，裡面有一條具備感官、需求、情緒與習性的自主鬥魚。本檔是所有 AI 代理的唯一指令來源，`CLAUDE.md` 只匯入本檔。
+
+## 溝通
+
+- 回覆使用者、撰寫文件、寫 commit 描述，一律使用繁體中文（台灣用語）。
+- 程式識別字與註解使用英文；註解只寫程式碼本身表達不出來的「為什麼」。
+- `README.md` 是英文主版本，修改時同步更新 `README.zh-TW.md`。
+
+## 先讀哪裡
+
+| 情境 | 先讀 |
+|---|---|
+| 開始任何功能 | `docs/roadmap.md`：找出所屬階段和驗收標準 |
+| 想改架構、或想推翻既有做法 | `docs/adr/`：ADR 記錄的決定視為定案；要改，先寫一份新的 ADR 取代舊的 |
+| 為新概念命名 | `GLOSSARY.md`：使用表中的詞，避開 _Avoid_ 列出的詞 |
+| 產品取捨、資源預算 | `docs/vision.md` |
+| 動到 Lively、WebView、效能、Three.js | 下方的「雷區索引」 |
+
+## 架構：模擬與渲染分離
+
+| 目錄 | 職責 |
+|---|---|
+| `src/sim/` | 純 TypeScript 模擬：感知、需求、情緒、決策、學習、運動 |
+| `src/render/` | Three.js 渲染；只讀取 sim 狀態 |
+| `src/platform/` | 瀏覽器與 Lively 的接觸面：輸入、迴圈、暫停、儲存、Lively 屬性 |
+| `src/debug/` | 除錯面板 |
+| `src/main.ts` | 組裝各層 |
+| `lively/` | Lively 中繼資料，打包時放進 zip 根目錄 |
+
+邊界由工具強制：Biome `noRestrictedImports` 和 `src/sim/tsconfig.json`（不含 DOM 型別）。lint 或 typecheck 因越界而失敗時，修正方式是把那段邏輯搬到正確的層，而不是放寬規則。原因見 ADR 0001。
+
+除錯用的網址參數：`?debug` 顯示除錯面板；`?seed=N` 固定魚的種子。沒有指定時，種子會存在 localStorage，每次啟動都是同一條魚。
+
+## 硬規則
+
+1. sim 的時間只來自呼叫端傳入的 dt，亂數只來自種子 RNG。這樣同一個種子永遠能重播出同樣的結果。
+2. 行為類的改動，要在 sim 寫 Vitest 測試：固定種子、步進 N 個 tick、斷言狀態。渲染類的改動，要用瀏覽器預覽（`.claude/launch.json` 的 `vite`）親眼確認。
+3. 渲染迴圈重用暫存物件（`Vector3`、`Matrix4` 等），每幀不配置新物件。
+4. 新的視覺效果合併前，要在除錯面板確認幀時間，並符合 `docs/vision.md` 的資源目標。
+5. 所有資源打包在本地，執行時不連網；建置使用相對路徑（Vite `base: './'`）。
+6. 讀寫 localStorage 一律經過 `src/platform/` 的儲存模組。在 Lively 裡它可能不可用，也可能被清空。
+7. 新增**執行時期**的相依套件前，先徵求使用者同意。開發用的相依套件可以直接加。
+
+## 雷區索引
+
+| 主題 | 檔案 | 何時讀 |
+|---|---|---|
+| Lively | `docs/pitfalls/lively.md` | 動到 Lively 橋接、`lively/*.json`、打包流程，或在 Lively 裡測試時 |
+| 工具鏈 | `docs/pitfalls/toolchain.md` | 升級或新增 TS／Vite／Vitest／Biome，或調整 tsconfig、biome.json 時 |
+| 格式說明 | `docs/pitfalls/README.md` | 新增雷區時 |
+
+## 標準改動流程
+
+1. 在 roadmap 找到所屬階段。較大的工作，先寫 `docs/plans/plan_<slug>.md`，請使用者核准後再動手。
+2. 大功能開分支 `feat/<kebab>` 或 `fix/<kebab>`；小修可以直接在 `main` 上做。
+3. 實作，並依硬規則 2 撰寫測試或目視確認。
+4. 完工檢查，全部通過才算完成：`npm run typecheck && npm run lint && npm test && npm run build`
+5. 同步文件，每一項都要確認過：
+   - 踩到的坑 → `docs/pitfalls/`，並更新雷區索引
+   - 新的架構決定 → `docs/adr/`
+   - 新名詞 → `GLOSSARY.md`
+   - 階段進度 → `docs/roadmap.md`
+   - 主人感受得到的變更 → `CHANGELOG.md` 的 `[Unreleased]`
+   - 完成的計畫 → 檔名加上 `X-` 前綴
+6. Commit。
+
+## Git
+
+- 採用 Conventional Commits：`<type>(<scope>): <繁中描述>`，內文用繁中條列。
+  - type：`feat`、`fix`、`refactor`、`perf`、`docs`、`test`、`chore`
+  - scope：`sim`、`render`、`platform`、`debug`、`docs`、`build`
+- commit 訊息只寫變更內容，不加 `Co-Authored-By` 或任何 AI 署名。
+- 分支名稱用英文；上 GitHub 之後，PR 以 squash merge 合併。
+- 完成 roadmap 的第 N 階段時，打 tag `v0.N.0`，並把 `CHANGELOG.md` 的 `[Unreleased]` 歸到該版本。
+
+## 文件慣例
+
+| 檔案 | 放什麼 |
+|---|---|
+| `AGENTS.md` | 代理每次都需要的規則和指引。控制在 32KB 以下（Codex 的預設讀取上限） |
+| `GLOSSARY.md` | 領域用語，不寫實作細節 |
+| `docs/vision.md` | 產品目標、設計原則、資源目標 |
+| `docs/roadmap.md` | 階段、驗收標準、待決事項 |
+| `docs/adr/NNNN-slug.md` | 難以反悔、會讓人意外、而且有真實取捨的決定 |
+| `docs/pitfalls/<主題>.md` | 已驗證的坑 |
+| `docs/plans/plan_<slug>.md` | 單一任務的執行計畫 |
+| `CHANGELOG.md` | 主人感受得到的變更 |
+
+每件事只寫在一個地方，其他地方用連結指過去。指令清單以 `package.json` 為準。

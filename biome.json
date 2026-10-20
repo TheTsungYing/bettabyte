@@ -1,0 +1,83 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!!**/node_modules",
+      "!!**/dist",
+      "!!**/release",
+      "!!**/coverage",
+      "!**/package-lock.json",
+      "!**/.claude"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100,
+    "lineEnding": "lf"
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "semicolons": "always",
+      "trailingCommas": "all"
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "assist": {
+    "enabled": true,
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "overrides": [
+    {
+      "includes": ["src/sim/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "three": "src/sim is pure simulation: rendering (three) belongs in src/render."
+                },
+                "patterns": [
+                  {
+                    "group": ["three/**"],
+                    "message": "src/sim is pure simulation: rendering (three) belongs in src/render."
+                  },
+                  {
+                    "group": [
+                      "**/render",
+                      "**/render/**",
+                      "**/platform",
+                      "**/platform/**",
+                      "**/debug",
+                      "**/debug/**"
+                    ],
+                    "message": "src/sim must not depend on src/render, src/platform or src/debug; pass data in through stepWorld inputs instead."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
