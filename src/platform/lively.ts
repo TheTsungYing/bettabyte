@@ -92,6 +92,10 @@ export function parsePlaybackState(data: unknown): boolean | null {
 export interface LivelyBridgeHandlers {
   onSettingChanged(name: SettingName, settings: Readonly<Settings>): void;
   onPlaybackChanged(paused: boolean): void;
+  /** Sees every property call before parsing, including ignored ones (debug event log). */
+  onRawProperty?(name: string, value: unknown): void;
+  /** Sees every playback payload before parsing, including malformed ones. */
+  onRawPlayback?(data: unknown): void;
 }
 
 export type LivelyHost = Pick<Window, 'livelyPropertyListener' | 'livelyWallpaperPlaybackChanged'>;
@@ -103,10 +107,12 @@ export function installLivelyBridge(
   host: LivelyHost = window,
 ): () => void {
   host.livelyPropertyListener = (name, value) => {
+    handlers.onRawProperty?.(name, value);
     const changed = applyLivelyProperty(settings, name, value);
     if (changed) handlers.onSettingChanged(changed, settings);
   };
   host.livelyWallpaperPlaybackChanged = (data) => {
+    handlers.onRawPlayback?.(data);
     const paused = parsePlaybackState(data);
     if (paused !== null) handlers.onPlaybackChanged(paused);
   };

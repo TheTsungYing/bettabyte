@@ -21,6 +21,8 @@ export interface LoopOptions {
   /** alpha in [0, 1): progress from the previous sim tick to the latest one. */
   render(alpha: number, timeMs: number): void;
   onFrame?(stats: FrameStats): void;
+  /** Called whenever the set of active pause reasons changes. */
+  onPauseChanged?(reasons: ReadonlySet<PauseReason>): void;
   scheduler?: FrameScheduler;
   maxStepsPerFrame?: number;
 }
@@ -31,6 +33,7 @@ export interface Loop {
   setFpsCap(fps: number): void;
   setPaused(reason: PauseReason, paused: boolean): void;
   readonly paused: boolean;
+  readonly pauseReasons: ReadonlySet<PauseReason>;
 }
 
 // rAF timestamps jitter slightly; without slack a 30 fps cap on a 60 Hz display drops to 20 fps.
@@ -118,8 +121,10 @@ export function createLoop(options: LoopOptions): Loop {
     },
     setPaused(reason, paused) {
       const wasActive = isActive();
+      if (pauseReasons.has(reason) === paused) return;
       if (paused) pauseReasons.add(reason);
       else pauseReasons.delete(reason);
+      options.onPauseChanged?.(pauseReasons);
       if (wasActive && !isActive()) unschedule();
       if (!wasActive && isActive()) {
         // Resume from "now" instead of replaying the paused interval.
@@ -129,6 +134,9 @@ export function createLoop(options: LoopOptions): Loop {
     },
     get paused() {
       return pauseReasons.size > 0;
+    },
+    get pauseReasons() {
+      return pauseReasons;
     },
   };
 }

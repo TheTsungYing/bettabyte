@@ -10,17 +10,36 @@ export interface RendererOptions {
   renderScale?: number;
 }
 
+/** Per-frame renderer numbers for the debug overlay; one object, overwritten in place. */
+export interface RenderStats {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  /** Effective pixel ratio after the DPR cap and render scale. */
+  pixelRatio: number;
+  gpu: string;
+}
+
 export interface Renderer {
   /** Draws the world; `alpha` interpolates between the previous and latest sim tick. */
   render(world: WorldView, alpha: number, timeSec: number): void;
   resize(): void;
   setRenderScale(scale: number): void;
+  readonly stats: Readonly<RenderStats>;
   dispose(): void;
 }
 
 export function computePixelRatio(devicePixelRatio: number, renderScale: number): number {
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
   return Math.min(dpr, MAX_DEVICE_PIXEL_RATIO) * clamp(renderScale, 0.1, 1);
+}
+
+function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
+  // Tells the iGPU from the dGPU on hybrid laptops/desktops (we ask for 'low-power').
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const name: unknown = gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+  return typeof name === 'string' ? name : 'unknown';
 }
 
 const BACKGROUND = 0x04070c;
@@ -36,6 +55,15 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     powerPreference: 'low-power',
   });
   renderer.setClearColor(BACKGROUND, 1);
+
+  const stats: RenderStats = {
+    drawCalls: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+    pixelRatio: 1,
+    gpu: detectGpu(renderer.getContext()),
+  };
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.1, 50);
@@ -88,7 +116,8 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   function resize(): void {
     const width = Math.max(1, canvas.clientWidth);
     const height = Math.max(1, canvas.clientHeight);
-    renderer.setPixelRatio(computePixelRatio(window.devicePixelRatio, renderScale));
+    stats.pixelRatio = computePixelRatio(window.devicePixelRatio, renderScale);
+    renderer.setPixelRatio(stats.pixelRatio);
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
@@ -105,12 +134,18 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
       fish.position.set(lerp(q.x, p.x, a), lerp(q.y, p.y, a), lerp(q.z, p.z, a));
       fish.rotation.set(timeSec * 0.3, timeSec * 0.5, 0);
       renderer.render(scene, camera);
+      const { info } = renderer;
+      stats.drawCalls = info.render.calls;
+      stats.triangles = info.render.triangles;
+      stats.geometries = info.memory.geometries;
+      stats.textures = info.memory.textures;
     },
     resize,
     setRenderScale(scale) {
       renderScale = scale;
       resize();
     },
+    stats,
     dispose() {
       fishGeometry.dispose();
       fishMaterial.dispose();

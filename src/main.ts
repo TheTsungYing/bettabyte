@@ -1,4 +1,6 @@
-import { createDebugOverlay, isDebugRequested } from './debug/overlay';
+import { createEventLog, describeValue } from './debug/event-log';
+import { createDebugOverlay, isDebugRequested, type SeedInfo } from './debug/overlay';
+import { watchPageEvents } from './debug/probe';
 import { trackPointer } from './platform/input';
 import { DEFAULT_SETTINGS, installLivelyBridge, type Settings } from './platform/lively';
 import { createLoop, pauseWhenHidden } from './platform/loop';
@@ -10,15 +12,14 @@ const SIM_HZ = 10;
 const SEED_KEY = 'bettabyte.seed';
 
 /** `?seed=N` wins; otherwise reuse the stored seed so the same fish returns each launch. */
-function resolveSeed(storage: SafeStorage, search: string): number {
+function resolveSeed(storage: SafeStorage, search: string): SeedInfo {
   const isSeed = (value: string | null): value is string => value !== null && /^\d+$/.test(value);
   const fromUrl = new URLSearchParams(search).get('seed');
-  if (isSeed(fromUrl)) return Number(fromUrl) >>> 0;
+  if (isSeed(fromUrl)) return { value: Number(fromUrl) >>> 0, source: 'url', persisted: null };
   const stored = storage.get(SEED_KEY);
-  if (isSeed(stored)) return Number(stored) >>> 0;
-  const seed = crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
-  storage.set(SEED_KEY, String(seed));
-  return seed;
+  if (isSeed(stored)) return { value: Number(stored) >>> 0, source: 'stored', persisted: null };
+  const value = crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
+  return { value, source: 'new', persisted: storage.set(SEED_KEY, String(value)) };
 }
 
 function main(): void {
@@ -28,20 +29,39 @@ function main(): void {
   const settings: Settings = { ...DEFAULT_SETTINGS };
   const debugFromUrl = isDebugRequested(location.search);
   const storage = createSafeStorage();
+  const events = createEventLog();
+  watchPageEvents(events);
 
-  const world = createWorld(resolveSeed(storage, location.search));
+  const seed = resolveSeed(storage, location.search);
+  const world = createWorld(seed.value);
   const renderer = createRenderer(canvas, { renderScale: settings.renderScale });
   const pointer = trackPointer(window);
-  const overlay = createDebugOverlay(document.body);
-  overlay.setVisible(debugFromUrl || settings.showDebug);
 
   const loop = createLoop({
     simHz: SIM_HZ,
     fpsCap: settings.fpsCap,
     step: (dtSec) => stepWorld(world, dtSec, { pointer: pointer.position }),
     render: (alpha) => renderer.render(world, alpha, world.timeSec + (alpha - 1) / SIM_HZ),
-    onFrame: (stats) => overlay.recordFrame(stats.timeMs, stats.workMs, world.tick),
+    onFrame: (stats) => overlay.recordFrame(stats.workMs),
+    onPauseChanged: (reasons) =>
+      events.push(
+        'loop',
+        reasons.size === 0 ? 'running' : `paused ${[...reasons].join(',')}`,
+        Date.now(),
+      ),
   });
+
+  const overlay = createDebugOverlay(
+    {
+      renderStats: renderer.stats,
+      seed,
+      simTick: () => world.tick,
+      pauseReasons: () => loop.pauseReasons,
+    },
+    events,
+    document.body,
+  );
+  overlay.setVisible(debugFromUrl || settings.showDebug);
 
   installLivelyBridge(settings, {
     onSettingChanged(name) {
@@ -59,6 +79,12 @@ function main(): void {
     },
     onPlaybackChanged(paused) {
       loop.setPaused('lively', paused);
+    },
+    onRawProperty(name, value) {
+      events.push('lively-prop', `${name} = ${describeValue(value)}`, Date.now());
+    },
+    onRawPlayback(data) {
+      events.push('lively-playback', describeValue(data), Date.now());
     },
   });
 

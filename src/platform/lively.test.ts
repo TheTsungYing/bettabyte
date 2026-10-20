@@ -87,4 +87,27 @@ describe('installLivelyBridge', () => {
     expect(host.livelyPropertyListener).toBeUndefined();
     expect(host.livelyWallpaperPlaybackChanged).toBeUndefined();
   });
+
+  it('passes every raw call to the optional observers, including ignored ones', () => {
+    const host: LivelyHost = {};
+    const raw: unknown[][] = [];
+    installLivelyBridge(
+      fresh(),
+      {
+        onSettingChanged: () => {},
+        onPlaybackChanged: () => {},
+        onRawProperty: (name, value) => raw.push(['property', name, value]),
+        onRawPlayback: (data) => raw.push(['playback', data]),
+      },
+      host,
+    );
+
+    host.livelyPropertyListener?.('unknown', 0.5);
+    host.livelyWallpaperPlaybackChanged?.('garbage');
+
+    expect(raw).toEqual([
+      ['property', 'unknown', 0.5],
+      ['playback', 'garbage'],
+    ]);
+  });
 });

@@ -11,3 +11,5 @@
 ### Added
 
 - 建立專案初始骨架：Vite + TypeScript（strict）+ Three.js 工具鏈（含 Vitest 與 Biome）、`sim` 與 `render` 分離並以工具強制檢查模組邊界、Lively Wallpaper 打包流程（`npm run package`）、給 AI 程式助理的文件（`AGENTS.md`），以及 CI。
+- 除錯面板加入 draw calls、三角形數、GPU 名稱、WebView2 版本、JS heap、種子來源，以及 Lively 回呼、滑鼠、點擊、可見度與 rAF 中斷的事件紀錄。
+- 新增 `scripts/measure-lively.ps1`，量測 Lively 整個處理程序樹的 CPU、記憶體與 GPU 用量。

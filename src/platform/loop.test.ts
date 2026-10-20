@@ -105,4 +105,17 @@ describe('createLoop', () => {
     loop.setPaused('lively', false);
     expect(scheduler.hasPending).toBe(true);
   });
+
+  it('reports pause reason changes once per actual change', () => {
+    const changes: string[][] = [];
+    const { loop } = setup({ onPauseChanged: (reasons) => changes.push([...reasons]) });
+    loop.start();
+    loop.setPaused('lively', true);
+    loop.setPaused('lively', true);
+    loop.setPaused('hidden', true);
+    loop.setPaused('lively', false);
+    loop.setPaused('lively', false);
+    expect(changes).toEqual([['lively'], ['lively', 'hidden'], ['hidden']]);
+    expect([...loop.pauseReasons]).toEqual(['hidden']);
+  });
 });
