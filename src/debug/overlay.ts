@@ -1,3 +1,4 @@
+import { SCORED_BEHAVIORS } from '../sim/behaviors';
 import type { WorldView } from '../sim/world';
 import { type EventLog, formatEntry } from './event-log';
 import { createStallDetector } from './probe';
@@ -56,15 +57,49 @@ export interface FishSnapshot {
   tailHz: number;
   tailAmp: number;
   thrust: number;
-  intent: string;
-  intentSec: number;
+  behavior: string;
+  behaviorSec: number;
   target: { x: number; y: number; z: number };
+}
+
+export interface ScoreRow {
+  name: string;
+  score: number;
+  chance: number;
+}
+
+export interface DecisionRow {
+  /** Seconds before now. */
+  ago: number;
+  from: string;
+  to: string;
+  reason: string;
+  score: number;
+}
+
+/** What the fish senses, feels and is weighing up. */
+export interface MindSnapshot {
+  scores: ScoreRow[];
+  energy: number;
+  fear: number;
+  curiosity: number;
+  novelty: number;
+  sense: string;
+  /** BL and degrees off the nose; null without a pointer. */
+  distanceBl: number | null;
+  angleDeg: number | null;
+  stillSec: number;
+  pointerSpeedBl: number;
+  lastKnown: { x: number; y: number; z: number } | null;
+  confidence: number;
+  decisions: DecisionRow[];
 }
 
 export interface PanelSnapshot {
   frame: FrameWindow;
   simTick: number;
   fish: FishSnapshot;
+  mind: MindSnapshot;
   pauseReasons: string;
   render: RenderStatsView;
   viewWidth: number;
@@ -85,7 +120,7 @@ export function isDebugRequested(search: string): boolean {
 }
 
 export function snapshotFish(world: WorldView): FishSnapshot {
-  const { body, gait, pose, intent } = world.fish;
+  const { body, gait, pose, behavior } = world.fish;
   const v = body.velocity;
   const toDeg = 180 / Math.PI;
   return {
@@ -96,10 +131,78 @@ export function snapshotFish(world: WorldView): FishSnapshot {
     tailHz: gait.tailHz,
     tailAmp: pose.tailAmplitude,
     thrust: gait.thrust,
-    intent: intent.kind,
-    intentSec: intent.elapsed,
-    target: { x: intent.target.x, y: intent.target.y, z: intent.target.z },
+    behavior: behavior.name,
+    behaviorSec: behavior.elapsed,
+    target: { x: behavior.target.x, y: behavior.target.y, z: behavior.target.z },
   };
+}
+
+export function snapshotMind(world: WorldView): MindSnapshot {
+  const { brain, mind, perception: p } = world.fish;
+  const toDeg = 180 / Math.PI;
+  return {
+    scores: SCORED_BEHAVIORS.map((name) => ({
+      name,
+      score: brain.scores[name],
+      chance: brain.chances[name],
+    })),
+    energy: mind.energy,
+    fear: mind.fear,
+    curiosity: mind.curiosity,
+    novelty: mind.novelty,
+    sense: p.hasPointer ? (p.present ? p.sense : 'gone') : 'no pointer',
+    distanceBl: p.hasPointer ? p.distance : null,
+    angleDeg: p.hasPointer ? p.angle * toDeg : null,
+    stillSec: p.stillSec,
+    pointerSpeedBl: p.pointerSpeed,
+    lastKnown:
+      p.lastKnownConfidence > 0 ? { x: p.lastKnown.x, y: p.lastKnown.y, z: p.lastKnown.z } : null,
+    confidence: p.lastKnownConfidence,
+    decisions: brain.log.map((entry) => ({
+      ago: world.timeSec - entry.timeSec,
+      from: entry.from,
+      to: entry.to,
+      reason: entry.reason,
+      score: entry.score,
+    })),
+  };
+}
+
+const BAR_WIDTH = 10;
+
+function bar(value: number): string {
+  const filled = Math.round(Math.min(Math.max(value, 0), 1) * BAR_WIDTH);
+  return '#'.repeat(filled) + '.'.repeat(BAR_WIDTH - filled);
+}
+
+const xyz = (v: { x: number; y: number; z: number }) =>
+  [v.x, v.y, v.z].map((n) => n.toFixed(2)).join(', ');
+
+export function formatMind(m: MindSnapshot, current: string): string[] {
+  const width = Math.max(...m.scores.map((row) => row.name.length));
+  const rows = m.scores.map((row) => {
+    const mark = row.name === current ? '>' : ' ';
+    const chance = `${Math.round(row.chance * 100)}%`.padStart(4);
+    return `score ${mark}${row.name.padEnd(width)} ${bar(row.score)} ${row.score.toFixed(2)} ${chance}`;
+  });
+  const pointer =
+    m.distanceBl === null || m.angleDeg === null
+      ? m.sense
+      : `${m.sense}  ${m.distanceBl.toFixed(1)} BL  ${m.angleDeg.toFixed(0)} deg  ` +
+        `${m.pointerSpeedBl.toFixed(1)} BL/s  still ${Math.min(m.stillSec, 99).toFixed(1)} s`;
+  const memory = m.lastKnown ? `(${xyz(m.lastKnown)})  conf ${m.confidence.toFixed(2)}` : 'none';
+  return [
+    ...rows,
+    `mind   energy ${m.energy.toFixed(2)}  fear ${m.fear.toFixed(2)}  ` +
+      `curious ${m.curiosity.toFixed(2)}  novelty ${m.novelty.toFixed(2)}`,
+    `sense  ${pointer}`,
+    `memory ${memory}`,
+    '-- decisions --',
+    ...m.decisions.map(
+      (d) =>
+        `${`-${d.ago.toFixed(1)}`.padStart(6)} s  ${d.from} > ${d.to}  ${d.reason} ${d.score.toFixed(2)}`,
+    ),
+  ];
 }
 
 function formatSeed(seed: SeedInfo): string {
@@ -116,14 +219,15 @@ export function formatPanel(s: PanelSnapshot): string {
     ? `${(s.heap.usedBytes / MB).toFixed(1)} / ${(s.heap.totalBytes / MB).toFixed(1)} MB`
     : 'n/a';
   const fish = s.fish;
-  const target = [fish.target.x, fish.target.y, fish.target.z].map((n) => n.toFixed(2)).join(', ');
+  const target = xyz(fish.target);
   const lines = [
     `fps    ${fps.toFixed(1)}  interval ${interval}`,
     `work   ${workAvg.toFixed(2)} ms avg  ${f.workMaxMs.toFixed(2)} max`,
     `tick   ${s.simTick}  loop ${s.pauseReasons === '' ? 'running' : `paused (${s.pauseReasons})`}`,
     `fish   ${fish.gait} ${fish.speedBl.toFixed(2)} BL/s  yaw ${fish.yawDeg.toFixed(0)}  pitch ${fish.pitchDeg.toFixed(0)}`,
     `tail   ${fish.tailHz.toFixed(1)} Hz  amp ${fish.tailAmp.toFixed(2)}  thrust ${fish.thrust.toFixed(2)}`,
-    `intent ${fish.intent} ${fish.intentSec.toFixed(1)} s  target (${target})`,
+    `behav  ${fish.behavior} ${fish.behaviorSec.toFixed(1)} s  target (${target})`,
+    ...formatMind(s.mind, fish.behavior),
     `draw   ${r.drawCalls} calls  ${r.triangles} tris  geo ${r.geometries}  tex ${r.textures}`,
     `view   ${s.viewWidth}x${s.viewHeight} dpr ${s.devicePixelRatio}  ratio ${r.pixelRatio.toFixed(2)}`,
     `gpu    ${r.gpu}`,
@@ -204,6 +308,7 @@ export function createDebugOverlay(
       frame,
       simTick: sources.world.tick,
       fish: snapshotFish(sources.world),
+      mind: snapshotMind(sources.world),
       pauseReasons: [...sources.pauseReasons()].join(', '),
       render: sources.renderStats,
       viewWidth: window.innerWidth,

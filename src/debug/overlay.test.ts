@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, stepWorld } from '../sim/world';
-import { browserVersion, formatPanel, type PanelSnapshot, snapshotFish } from './overlay';
+import {
+  browserVersion,
+  formatMind,
+  formatPanel,
+  type MindSnapshot,
+  type PanelSnapshot,
+  snapshotFish,
+  snapshotMind,
+} from './overlay';
+
+const quietMind = (overrides: Partial<MindSnapshot> = {}): MindSnapshot => ({
+  scores: [
+    { name: 'explore', score: 0.4, chance: 0.52 },
+    { name: 'hover', score: 0.32, chance: 0.27 },
+  ],
+  energy: 0.8,
+  fear: 0,
+  curiosity: 0.1,
+  novelty: 1,
+  sense: 'no pointer',
+  distanceBl: null,
+  angleDeg: null,
+  stillSec: 1e9,
+  pointerSpeedBl: 0,
+  lastKnown: null,
+  confidence: 0,
+  decisions: [],
+  ...overrides,
+});
 
 const snapshot = (overrides: Partial<PanelSnapshot> = {}): PanelSnapshot => ({
   frame: { frames: 15, elapsedMs: 500, workSumMs: 6, workMaxMs: 1.25 },
@@ -13,10 +41,11 @@ const snapshot = (overrides: Partial<PanelSnapshot> = {}): PanelSnapshot => ({
     tailHz: 2.06,
     tailAmp: 0.451,
     thrust: 0.08,
-    intent: 'explore',
-    intentSec: 3.21,
+    behavior: 'explore',
+    behaviorSec: 3.21,
     target: { x: 0.42, y: -0.1, z: 0.051 },
   },
+  mind: quietMind(),
   pauseReasons: '',
   render: {
     drawCalls: 2,
@@ -45,7 +74,13 @@ describe('formatPanel', () => {
       'tick   42  loop running',
       'fish   cruise 0.72 BL/s  yaw 123  pitch -4',
       'tail   2.1 Hz  amp 0.45  thrust 0.08',
-      'intent explore 3.2 s  target (0.42, -0.10, 0.05)',
+      'behav  explore 3.2 s  target (0.42, -0.10, 0.05)',
+      'score >explore ####...... 0.40  52%',
+      'score  hover   ###....... 0.32  27%',
+      'mind   energy 0.80  fear 0.00  curious 0.10  novelty 1.00',
+      'sense  no pointer',
+      'memory none',
+      '-- decisions --',
       'draw   2 calls  12 tris  geo 2  tex 0',
       'view   1920x1080 dpr 1.25  ratio 1.00',
       'gpu    Test GPU',
@@ -76,15 +111,48 @@ describe('formatPanel', () => {
 describe('snapshotFish', () => {
   it('reports speed in body lengths and angles in degrees', () => {
     const world = createWorld(11);
-    for (let i = 0; i < 50; i++) stepWorld(world, 0.1, { pointer: null });
+    for (let i = 0; i < 50; i++) stepWorld(world, 0.1, { pointer: null, pointerTravel: 0 });
     const fish = snapshotFish(world);
-    const { body, intent } = world.fish;
+    const { body, behavior } = world.fish;
     const v = body.velocity;
     expect(fish.speedBl).toBeCloseTo(Math.hypot(v.x, v.y, v.z) / world.tuning.bodyLength);
     expect(fish.yawDeg).toBeCloseTo((body.yaw * 180) / Math.PI);
-    expect(fish.intent).toBe(intent.kind);
-    expect(fish.target).toEqual(intent.target);
-    expect(fish.target).not.toBe(intent.target);
+    expect(fish.behavior).toBe(behavior.name);
+    expect(fish.target).toEqual(behavior.target);
+    expect(fish.target).not.toBe(behavior.target);
+  });
+});
+
+describe('formatMind', () => {
+  it('shows what the fish senses, remembers and recently decided', () => {
+    const lines = formatMind(
+      quietMind({
+        sense: 'seen',
+        distanceBl: 2.34,
+        angleDeg: 35.2,
+        pointerSpeedBl: 1.25,
+        stillSec: 0.4,
+        lastKnown: { x: 0.5, y: 0.1, z: 0.6 },
+        confidence: 0.83,
+        decisions: [{ ago: 3.21, from: 'explore', to: 'watch', reason: 'sensed', score: 0.71 }],
+      }),
+      'hover',
+    );
+    expect(lines).toContain('score >hover   ###....... 0.32  27%');
+    expect(lines).toContain('sense  seen  2.3 BL  35 deg  1.3 BL/s  still 0.4 s');
+    expect(lines).toContain('memory (0.50, 0.10, 0.60)  conf 0.83');
+    expect(lines.at(-1)).toBe('  -3.2 s  explore > watch  sensed 0.71');
+  });
+});
+
+describe('snapshotMind', () => {
+  it('lists every scored behavior with chances that sum to one', () => {
+    const world = createWorld(4);
+    for (let i = 0; i < 50; i++) stepWorld(world, 0.1, { pointer: null, pointerTravel: 0 });
+    const mind = snapshotMind(world);
+    expect(mind.scores.map((row) => row.name)).toContain('watch');
+    expect(mind.scores.reduce((sum, row) => sum + row.chance, 0)).toBeCloseTo(1);
+    expect(mind.sense).toBe('no pointer');
   });
 });
 
