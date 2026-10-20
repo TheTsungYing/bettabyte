@@ -55,13 +55,18 @@ function main(): void {
     {
       renderStats: renderer.stats,
       seed,
-      simTick: () => world.tick,
+      world,
       pauseReasons: () => loop.pauseReasons,
     },
     events,
     document.body,
   );
-  overlay.setVisible(debugFromUrl || settings.showDebug);
+  const syncDebug = () => {
+    const visible = debugFromUrl || settings.showDebug;
+    overlay.setVisible(visible);
+    renderer.setDebugVisible(visible);
+  };
+  syncDebug();
 
   installLivelyBridge(settings, {
     onSettingChanged(name) {
@@ -73,7 +78,7 @@ function main(): void {
           renderer.setRenderScale(settings.renderScale);
           break;
         case 'showDebug':
-          overlay.setVisible(debugFromUrl || settings.showDebug);
+          syncDebug();
           break;
       }
     },

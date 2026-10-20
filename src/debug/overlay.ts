@@ -1,3 +1,4 @@
+import type { WorldView } from '../sim/world';
 import { type EventLog, formatEntry } from './event-log';
 import { createStallDetector } from './probe';
 
@@ -21,7 +22,8 @@ export interface SeedInfo {
 export interface OverlaySources {
   renderStats: RenderStatsView;
   seed: SeedInfo;
-  simTick(): number;
+  /** The live world; mutated in place by the sim. */
+  world: WorldView;
   /** Active pause reasons; empty while the loop runs. */
   pauseReasons(): Iterable<string>;
 }
@@ -45,9 +47,24 @@ export interface HeapInfo {
   totalBytes: number;
 }
 
+/** What the fish is doing, in debug-friendly units. */
+export interface FishSnapshot {
+  gait: string;
+  speedBl: number;
+  yawDeg: number;
+  pitchDeg: number;
+  tailHz: number;
+  tailAmp: number;
+  thrust: number;
+  intent: string;
+  intentSec: number;
+  target: { x: number; y: number; z: number };
+}
+
 export interface PanelSnapshot {
   frame: FrameWindow;
   simTick: number;
+  fish: FishSnapshot;
   pauseReasons: string;
   render: RenderStatsView;
   viewWidth: number;
@@ -67,6 +84,24 @@ export function isDebugRequested(search: string): boolean {
   return new URLSearchParams(search).has('debug');
 }
 
+export function snapshotFish(world: WorldView): FishSnapshot {
+  const { body, gait, pose, intent } = world.fish;
+  const v = body.velocity;
+  const toDeg = 180 / Math.PI;
+  return {
+    gait: gait.name,
+    speedBl: Math.hypot(v.x, v.y, v.z) / world.tuning.bodyLength,
+    yawDeg: body.yaw * toDeg,
+    pitchDeg: body.pitch * toDeg,
+    tailHz: gait.tailHz,
+    tailAmp: pose.tailAmplitude,
+    thrust: gait.thrust,
+    intent: intent.kind,
+    intentSec: intent.elapsed,
+    target: { x: intent.target.x, y: intent.target.y, z: intent.target.z },
+  };
+}
+
 function formatSeed(seed: SeedInfo): string {
   if (seed.source !== 'new') return `${seed.value} (${seed.source})`;
   return `${seed.value} (new, ${seed.persisted ? 'saved' : 'NOT saved'})`;
@@ -80,10 +115,15 @@ export function formatPanel(s: PanelSnapshot): string {
   const heap = s.heap
     ? `${(s.heap.usedBytes / MB).toFixed(1)} / ${(s.heap.totalBytes / MB).toFixed(1)} MB`
     : 'n/a';
+  const fish = s.fish;
+  const target = [fish.target.x, fish.target.y, fish.target.z].map((n) => n.toFixed(2)).join(', ');
   const lines = [
     `fps    ${fps.toFixed(1)}  interval ${interval}`,
     `work   ${workAvg.toFixed(2)} ms avg  ${f.workMaxMs.toFixed(2)} max`,
     `tick   ${s.simTick}  loop ${s.pauseReasons === '' ? 'running' : `paused (${s.pauseReasons})`}`,
+    `fish   ${fish.gait} ${fish.speedBl.toFixed(2)} BL/s  yaw ${fish.yawDeg.toFixed(0)}  pitch ${fish.pitchDeg.toFixed(0)}`,
+    `tail   ${fish.tailHz.toFixed(1)} Hz  amp ${fish.tailAmp.toFixed(2)}  thrust ${fish.thrust.toFixed(2)}`,
+    `intent ${fish.intent} ${fish.intentSec.toFixed(1)} s  target (${target})`,
     `draw   ${r.drawCalls} calls  ${r.triangles} tris  geo ${r.geometries}  tex ${r.textures}`,
     `view   ${s.viewWidth}x${s.viewHeight} dpr ${s.devicePixelRatio}  ratio ${r.pixelRatio.toFixed(2)}`,
     `gpu    ${r.gpu}`,
@@ -162,7 +202,8 @@ export function createDebugOverlay(
     frame.elapsedMs = nowMs - windowStartMs;
     panel.textContent = formatPanel({
       frame,
-      simTick: sources.simTick(),
+      simTick: sources.world.tick,
+      fish: snapshotFish(sources.world),
       pauseReasons: [...sources.pauseReasons()].join(', '),
       render: sources.renderStats,
       viewWidth: window.innerWidth,

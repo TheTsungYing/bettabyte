@@ -1,0 +1,274 @@
+import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
+import * as THREE from 'three';
+import { clamp, smoothstep } from '../sim/math';
+import { createRng } from '../sim/rng';
+import type { TankBounds } from '../sim/world';
+import { replaceOnce } from './shader';
+
+/** sRGB hex colours of the water; fogged objects fade to exactly `water` on screen. */
+const WATER = 0x0b2a30;
+const WATER_TOP = 0x1f5560;
+const WATER_DEEP = 0x05141a;
+const SURFACE_GLOW = new THREE.Vector3(0.05, 0.07, 0.07);
+const SAND_LIGHT = 0x7a705c;
+const SAND_DARK = 0x37332b;
+/** The sand is the same for every fish; it is scenery, not part of the seeded simulation. */
+const SAND_SEED = 0x5a4d;
+/** Sand floor sits this far below the bottom of the swimming space (sim units). */
+const SAND_DROP = 0.05;
+const SAND_WIDTH = 10;
+const SAND_FRONT = 2.5;
+const SAND_BACK = -1.3;
+/** Substrate banks up toward the back, as aquascapes usually do. */
+const SAND_RISE = 0.08;
+/** Behind the swimming space the sand fades into the water colour, hiding its far edge. */
+const SAND_FADE_FROM = -0.7;
+/** Fog starts at the tank's centre and is complete this far behind it. */
+const FOG_DEPTH = 5.5;
+
+export interface Tank {
+  /** Re-aims the backdrop after the camera moves. */
+  fitBackdrop(camera: THREE.PerspectiveCamera): void;
+  /** Moves the soft shadow under the fish, stretched along its heading; `bodyLength` scales it. */
+  placeShadow(fish: THREE.Vector3, yaw: number, bodyLength: number): void;
+  dispose(): void;
+}
+
+/** Height of the sand surface above its base level at (x, z). */
+export function sandHeight(noise: NoiseFunction2D, x: number, z: number): number {
+  const dunes = 0.035 * noise(x * 0.9, z * 0.9);
+  const lumps = 0.01 * noise(x * 3.7 + 11, z * 3.7);
+  const ripples = 0.004 * Math.sin(x * 9 + 2 * noise(x * 0.5, z * 0.5 + 7));
+  return dunes + lumps + ripples;
+}
+
+/** Colours read verbatim by raw shaders, which write sRGB straight to the screen. */
+function srgb(hex: number): THREE.Color {
+  return new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
+}
+
+function createBackdrop(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTop: { value: srgb(WATER_TOP) },
+      uHorizon: { value: srgb(WATER) },
+      uDeep: { value: srgb(WATER_DEEP) },
+      uGlow: { value: SURFACE_GLOW },
+      uHorizonY: { value: 0.4 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = vec4( position.xy, 1.0, 1.0 );
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      uniform vec3 uDeep;
+      uniform vec3 uGlow;
+      uniform float uHorizonY;
+      varying vec2 vUv;
+      void main() {
+        float y = vUv.y;
+        vec3 color = y > uHorizonY
+          ? mix( uHorizon, uTop, smoothstep( uHorizonY, 1.0, y ) )
+          : mix( uDeep, uHorizon, smoothstep( 0.0, uHorizonY, y ) );
+        // Light pooling under the surface, strongest at the top centre.
+        float glow = exp( -pow( ( vUv.x - 0.5 ) * 1.8, 2.0 ) - pow( ( 1.0 - y ) * 2.4, 2.0 ) );
+        color += uGlow * glow;
+        float vignette = smoothstep( 1.25, 0.3, length( ( vUv - 0.5 ) * vec2( 1.2, 1.0 ) ) );
+        color *= mix( 0.65, 1.0, vignette );
+        // Dither so the 8-bit gradient does not band.
+        float noise = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
+        gl_FragColor = vec4( color + ( noise - 0.5 ) / 255.0, 1.0 );
+      }
+    `,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  return mesh;
+}
+
+function sandRise(z: number): number {
+  return SAND_RISE * clamp(-z / -SAND_BACK, 0, 1);
+}
+
+/** Lambert sand whose fog also thickens toward the back edge, so the edge melts into the water. */
+function createSandMaterial(): THREE.MeshLambertMaterial {
+  // The top light is tuned for the fish; the sand only needs a share of it.
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x9a9a9a });
+  material.onBeforeCompile = (shader) => {
+    const declare = '#include <common>\nvarying float vSandZ;';
+    shader.vertexShader = replaceOnce(shader.vertexShader, '#include <common>', declare);
+    shader.vertexShader = replaceOnce(
+      shader.vertexShader,
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\nvSandZ = ( modelMatrix * vec4( transformed, 1.0 ) ).z;',
+    );
+    shader.fragmentShader = replaceOnce(shader.fragmentShader, '#include <common>', declare);
+    shader.fragmentShader = replaceOnce(
+      shader.fragmentShader,
+      '#include <fog_fragment>',
+      `#ifdef USE_FOG
+        float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
+        fogFactor = max( fogFactor, smoothstep( ${SAND_FADE_FROM.toFixed(3)}, ${SAND_BACK.toFixed(3)}, vSandZ ) );
+        gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
+      #endif`,
+    );
+  };
+  material.customProgramCacheKey = () => 'bettabyte-sand';
+  return material;
+}
+
+function createSand(noise: NoiseFunction2D, baseY: number): THREE.Mesh {
+  const depth = SAND_FRONT - SAND_BACK;
+  const geometry = new THREE.PlaneGeometry(SAND_WIDTH, depth, 100, 44);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(0, baseY, (SAND_FRONT + SAND_BACK) / 2);
+  const position = geometry.getAttribute('position');
+  const colors = new Float32Array(position.count * 3);
+  const light = new THREE.Color(SAND_LIGHT);
+  const dark = new THREE.Color(SAND_DARK);
+  const color = new THREE.Color();
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i);
+    const z = position.getZ(i);
+    const height = sandHeight(noise, x, z);
+    position.setY(i, baseY + sandRise(z) + height);
+    const speckle = 0.5 + 0.5 * noise(x * 23, z * 23);
+    color.copy(dark).lerp(light, clamp(0.55 + height * 9 + (speckle - 0.5) * 0.35, 0, 1));
+    color.toArray(colors, i * 3);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return new THREE.Mesh(geometry, createSandMaterial());
+}
+
+function createShadow(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
+  const material = new THREE.ShaderMaterial({
+    uniforms: { uOpacity: { value: 0.3 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uOpacity;
+      varying vec2 vUv;
+      void main() {
+        float d = length( ( vUv - 0.5 ) * vec2( 1.0, 2.2 ) ) * 2.0;
+        float a = uOpacity * pow( 1.0 - smoothstep( 0.0, 1.0, d ), 2.0 );
+        gl_FragColor = vec4( 0.0, 0.0, 0.0, a );
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const geometry = new THREE.PlaneGeometry(1, 1);
+  geometry.rotateX(-Math.PI / 2);
+  return new THREE.Mesh(geometry, material);
+}
+
+/** Gradient sky for reflections: bright from above (the light over the tank), dim below. */
+function createEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
+  const scene = new THREE.Scene();
+  const material = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize( position );
+        gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        float up = vDir.y;
+        vec3 color = mix( vec3( 0.02, 0.05, 0.05 ), vec3( 0.25, 0.5, 0.55 ), smoothstep( -0.4, 0.6, up ) );
+        color += vec3( 2.2, 2.3, 2.2 ) * pow( max( up, 0.0 ), 24.0 );
+        gl_FragColor = vec4( color, 1.0 );
+      }
+    `,
+  });
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), material);
+  scene.add(sphere);
+  const generator = new THREE.PMREMGenerator(renderer);
+  const target = generator.fromScene(scene, 0.02);
+  generator.dispose();
+  sphere.geometry.dispose();
+  material.dispose();
+  return target;
+}
+
+export function createTank(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  bounds: TankBounds,
+): Tank {
+  const noise = createNoise2D(createRng(SAND_SEED));
+  const baseY = -bounds.halfHeight - SAND_DROP;
+
+  const fog = new THREE.Fog(WATER, 3, 3 + FOG_DEPTH);
+  scene.fog = fog;
+  const environment = createEnvironment(renderer);
+  scene.environment = environment.texture;
+
+  scene.add(new THREE.HemisphereLight(0xcfefff, 0x3a3020, 0.9));
+  const top = new THREE.DirectionalLight(0xfff4e6, 2.4);
+  top.position.set(0.8, 6, 2.5);
+  scene.add(top);
+  // Cool light from behind so the thin fins glow at the edges.
+  const rim = new THREE.DirectionalLight(0x7fd0ff, 0.7);
+  rim.position.set(-2, 1.5, -3);
+  scene.add(rim);
+
+  const backdrop = createBackdrop();
+  const sand = createSand(noise, baseY);
+  const shadow = createShadow();
+  scene.add(backdrop, sand, shadow);
+
+  const horizon = new THREE.Vector3();
+  return {
+    fitBackdrop(camera) {
+      camera.updateMatrixWorld();
+      fog.near = camera.position.length();
+      fog.far = fog.near + FOG_DEPTH;
+      horizon.set(0, baseY + SAND_RISE, SAND_BACK).project(camera);
+      backdrop.material.uniforms.uHorizonY.value = clamp(horizon.y * 0.5 + 0.5, 0.05, 0.95);
+    },
+    placeShadow(fish, yaw, bodyLength) {
+      const floor = baseY + sandRise(fish.z) + sandHeight(noise, fish.x, fish.z);
+      const height = Math.max(fish.y - floor, 0);
+      // Higher up: larger and fainter, as under a broad light from above.
+      const spread = 1 + height * 1.5;
+      // Centre it a little behind the pivot, where the long fins are.
+      const back = 0.2 * bodyLength;
+      shadow.position.set(
+        fish.x - Math.cos(yaw) * back,
+        floor + 0.01,
+        fish.z + Math.sin(yaw) * back,
+      );
+      shadow.rotation.y = yaw;
+      shadow.scale.set(bodyLength * 1.8 * spread, 1, bodyLength * 1.8 * spread);
+      shadow.material.uniforms.uOpacity.value = 0.32 * (1 - smoothstep(0, 1.6, height));
+    },
+    dispose() {
+      for (const mesh of [backdrop, sand, shadow]) {
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
+      }
+      environment.dispose();
+    },
+  };
+}

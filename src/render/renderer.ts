@@ -1,6 +1,8 @@
 import * as THREE from 'three';
-import { clamp, lerp } from '../sim/math';
+import { clamp } from '../sim/math';
 import type { TankBounds, WorldView } from '../sim/world';
+import { createFishView } from './fish/fish-view';
+import { createTank, type Tank } from './tank';
 
 /** Upper bound on devicePixelRatio before renderScale is applied; fill rate dominates GPU cost (ADR 0004). */
 export const MAX_DEVICE_PIXEL_RATIO = 1;
@@ -26,6 +28,8 @@ export interface Renderer {
   render(world: WorldView, alpha: number, timeSec: number): void;
   resize(): void;
   setRenderScale(scale: number): void;
+  /** Shows debug markers in the tank (the current intent's target). */
+  setDebugVisible(visible: boolean): void;
   readonly stats: Readonly<RenderStats>;
   dispose(): void;
 }
@@ -42,9 +46,11 @@ function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
   return typeof name === 'string' ? name : 'unknown';
 }
 
-const BACKGROUND = 0x04070c;
 const CAMERA_FOV_DEG = 40;
-const FRAME_MARGIN = 1.15;
+const FRAME_MARGIN = 1.1;
+/** Camera sits a touch above the middle and looks a touch down, like eyes level with the tank. */
+const CAMERA_RISE = 0.04;
+const CAMERA_DIP = 0.04;
 
 export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptions = {}): Renderer {
   let renderScale = options.renderScale ?? 1;
@@ -54,7 +60,8 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     antialias: true,
     powerPreference: 'low-power',
   });
-  renderer.setClearColor(BACKGROUND, 1);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.1;
 
   const stats: RenderStats = {
     drawCalls: 0,
@@ -66,40 +73,25 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   };
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.1, 50);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.1, 30);
 
-  scene.add(new THREE.HemisphereLight(0xbfe3ff, 0x0a1420, 1.2));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 2);
-  keyLight.position.set(2, 3, 4);
-  scene.add(keyLight);
+  const fish = createFishView();
+  scene.add(fish.group);
 
-  // Placeholder "fish": a cube at the interpolated sim position.
-  const fishGeometry = new THREE.BoxGeometry(0.18, 0.18, 0.18);
-  const fishMaterial = new THREE.MeshStandardMaterial({ color: 0x3fb8af, roughness: 0.4 });
-  const fish = new THREE.Mesh(fishGeometry, fishMaterial);
-  scene.add(fish);
+  const marker = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.03),
+    new THREE.MeshBasicMaterial({ color: 0xffd23f, wireframe: true, fog: false }),
+  );
+  marker.visible = false;
+  scene.add(marker);
 
-  let tank: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial> | null = null;
+  let tank: Tank | null = null;
   let tankBounds: TankBounds | null = null;
 
   function ensureTank(bounds: TankBounds): void {
     if (tankBounds === bounds) return;
-    if (tank) {
-      scene.remove(tank);
-      tank.geometry.dispose();
-      tank.material.dispose();
-    }
-    const box = new THREE.BoxGeometry(
-      bounds.halfWidth * 2,
-      bounds.halfHeight * 2,
-      bounds.halfDepth * 2,
-    );
-    tank = new THREE.LineSegments(
-      new THREE.EdgesGeometry(box),
-      new THREE.LineBasicMaterial({ color: 0x1d3a4a }),
-    );
-    box.dispose();
-    scene.add(tank);
+    tank?.dispose();
+    tank = createTank(renderer, scene, bounds);
     tankBounds = bounds;
     fitCamera();
   }
@@ -109,8 +101,10 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     if (!bounds) return;
     const halfFov = THREE.MathUtils.degToRad(CAMERA_FOV_DEG / 2);
     const halfExtent = Math.max(bounds.halfHeight, bounds.halfWidth / camera.aspect);
-    camera.position.set(0, 0, (halfExtent * FRAME_MARGIN) / Math.tan(halfFov) + bounds.halfDepth);
-    camera.lookAt(0, 0, 0);
+    const distance = (halfExtent * FRAME_MARGIN) / Math.tan(halfFov) + bounds.halfDepth;
+    camera.position.set(0, bounds.halfHeight * CAMERA_RISE, distance);
+    camera.lookAt(0, -bounds.halfHeight * CAMERA_DIP, 0);
+    tank?.fitBackdrop(camera);
   }
 
   function resize(): void {
@@ -129,10 +123,13 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   return {
     render(world, alpha, timeSec) {
       ensureTank(world.bounds);
-      const a = clamp(alpha, 0, 1);
-      const { position: p, prevPosition: q } = world.fish;
-      fish.position.set(lerp(q.x, p.x, a), lerp(q.y, p.y, a), lerp(q.z, p.z, a));
-      fish.rotation.set(timeSec * 0.3, timeSec * 0.5, 0);
+      fish.update(world, alpha, timeSec);
+      tank?.placeShadow(fish.group.position, fish.group.rotation.y, world.tuning.bodyLength);
+      if (marker.visible) {
+        const { target } = world.fish.intent;
+        marker.position.set(target.x, target.y, target.z);
+        marker.rotation.y = timeSec;
+      }
       renderer.render(scene, camera);
       const { info } = renderer;
       stats.drawCalls = info.render.calls;
@@ -145,14 +142,15 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
       renderScale = scale;
       resize();
     },
+    setDebugVisible(visible) {
+      marker.visible = visible;
+    },
     stats,
     dispose() {
-      fishGeometry.dispose();
-      fishMaterial.dispose();
-      if (tank) {
-        tank.geometry.dispose();
-        tank.material.dispose();
-      }
+      fish.dispose();
+      tank?.dispose();
+      marker.geometry.dispose();
+      marker.material.dispose();
       renderer.dispose();
     },
   };

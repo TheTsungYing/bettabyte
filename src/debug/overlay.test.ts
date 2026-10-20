@@ -1,9 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { browserVersion, formatPanel, type PanelSnapshot } from './overlay';
+import { createWorld, stepWorld } from '../sim/world';
+import { browserVersion, formatPanel, type PanelSnapshot, snapshotFish } from './overlay';
 
 const snapshot = (overrides: Partial<PanelSnapshot> = {}): PanelSnapshot => ({
   frame: { frames: 15, elapsedMs: 500, workSumMs: 6, workMaxMs: 1.25 },
   simTick: 42,
+  fish: {
+    gait: 'cruise',
+    speedBl: 0.724,
+    yawDeg: 123.4,
+    pitchDeg: -4.2,
+    tailHz: 2.06,
+    tailAmp: 0.451,
+    thrust: 0.08,
+    intent: 'explore',
+    intentSec: 3.21,
+    target: { x: 0.42, y: -0.1, z: 0.051 },
+  },
   pauseReasons: '',
   render: {
     drawCalls: 2,
@@ -30,6 +43,9 @@ describe('formatPanel', () => {
       'fps    30.0  interval 33.3 ms',
       'work   0.40 ms avg  1.25 max',
       'tick   42  loop running',
+      'fish   cruise 0.72 BL/s  yaw 123  pitch -4',
+      'tail   2.1 Hz  amp 0.45  thrust 0.08',
+      'intent explore 3.2 s  target (0.42, -0.10, 0.05)',
       'draw   2 calls  12 tris  geo 2  tex 0',
       'view   1920x1080 dpr 1.25  ratio 1.00',
       'gpu    Test GPU',
@@ -54,6 +70,21 @@ describe('formatPanel', () => {
     expect(text).toContain('loop paused (lively)');
     expect(text).toContain('heap   n/a');
     expect(text).toContain('seed   9 (new, NOT saved)');
+  });
+});
+
+describe('snapshotFish', () => {
+  it('reports speed in body lengths and angles in degrees', () => {
+    const world = createWorld(11);
+    for (let i = 0; i < 50; i++) stepWorld(world, 0.1, { pointer: null });
+    const fish = snapshotFish(world);
+    const { body, intent } = world.fish;
+    const v = body.velocity;
+    expect(fish.speedBl).toBeCloseTo(Math.hypot(v.x, v.y, v.z) / world.tuning.bodyLength);
+    expect(fish.yawDeg).toBeCloseTo((body.yaw * 180) / Math.PI);
+    expect(fish.intent).toBe(intent.kind);
+    expect(fish.target).toEqual(intent.target);
+    expect(fish.target).not.toBe(intent.target);
   });
 });
 
