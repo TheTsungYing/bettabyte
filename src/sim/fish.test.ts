@@ -95,3 +95,19 @@ describe('fish over ten minutes', () => {
     }
   });
 });
+
+describe('yaw history', () => {
+  it('keeps the unwrapped heading of recent ticks, newest first', () => {
+    const world = createWorld(5);
+    for (let i = 0; i < 300; i++) {
+      stepWorld(world, DT, { pointer: null });
+      const { yawHistory, body } = world.fish;
+      expect(Math.cos(yawHistory[0] ?? Number.NaN)).toBeCloseTo(Math.cos(body.yaw));
+      expect(Math.sin(yawHistory[0] ?? Number.NaN)).toBeCloseTo(Math.sin(body.yaw));
+      // Consecutive entries differ by at most one tick of turning.
+      expect(Math.abs((yawHistory[0] ?? 0) - (yawHistory[1] ?? 0))).toBeLessThanOrEqual(
+        world.tuning.turnRateBurst * DT + 1e-9,
+      );
+    }
+  });
+});

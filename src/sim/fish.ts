@@ -15,7 +15,7 @@ import {
   speedOf,
   stepLocomotion,
 } from './locomotion';
-import { TAU } from './math';
+import { TAU, wrapAngle } from './math';
 import {
   chooseIntent,
   createIntent,
@@ -36,7 +36,14 @@ export interface Fish {
   prevPose: SwimPose;
   gait: GaitState;
   intent: IntentState;
+  /**
+   * Unwrapped yaw of the last ticks, newest first. The renderer bends the body by how the
+   * heading changed recently: the tail still points where the head pointed a moment ago.
+   */
+  yawHistory: number[];
 }
+
+export const YAW_HISTORY_LENGTH = 12;
 
 // Phases are unwrapped for interpolation; rewound together well before float precision suffers.
 const PHASE_WRAP = TAU * 4096;
@@ -57,6 +64,7 @@ export function createFish(ctx: IntentContext): Fish {
     prevPose: createSwimPose(),
     gait: createGaitState(tuning),
     intent: createIntent(start, yaw),
+    yawHistory: new Array<number>(YAW_HISTORY_LENGTH).fill(yaw),
   };
   chooseIntent(fish.intent, ctx, body);
   return fish;
@@ -74,6 +82,13 @@ const command: LocomotionCommand = {
   maxTurnRate: 0,
   brake: 0,
 };
+
+function recordYaw(fish: Fish): void {
+  const history = fish.yawHistory;
+  const latest = (history[0] ?? 0) + wrapAngle(fish.body.yaw - fish.prevBody.yaw);
+  history.copyWithin(1, 0, history.length - 1);
+  history[0] = latest;
+}
 
 function rewindPhases(fish: Fish): void {
   if (fish.pose.tailPhase > PHASE_WRAP) {
@@ -101,5 +116,6 @@ export function stepFish(fish: Fish, ctx: IntentContext, dtSec: number): void {
   command.maxTurnRate = turnRateFor(fish.gait.name, tuning);
   command.brake = fish.gait.name === 'hover' ? tuning.hoverBrake : 0;
   stepLocomotion(fish.body, command, tuning, ctx.bounds, dtSec);
+  recordYaw(fish);
   rewindPhases(fish);
 }
