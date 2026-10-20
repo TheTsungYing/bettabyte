@@ -54,9 +54,19 @@ describe('formatting', () => {
     const log = createEventLog();
     const t = new Date(2026, 9, 20, 12, 0, 0, 0).getTime();
     log.pushPoint('pointermove', 10.4, 20.6, 'mouse', t);
-    log.pushPoint('pointermove', 811.6, 400.2, 'mouse', t + 5);
+    log.pushPoint('pointermove', 500, 300, 'mouse', t + 5);
+    log.pushPoint('pointermove', 811.6, 400.2, 'mouse', t + 1500);
     const [entry] = log.entries();
-    expect(entry && formatEntry(entry)).toBe('12:00:00.005 pointermove x2 mouse 812,400');
+    expect(entry && formatEntry(entry)).toBe('12:00:00.000 pointermove x3/1.5s mouse 812,400');
+  });
+
+  it('labels merged entries with their first time, so lines stay in order', () => {
+    const log = createEventLog();
+    log.pushPoint('pointermove', 0, 0, 'mouse', 1000);
+    log.pushPoint('pointerdown', 0, 0, 'mouse btn0', 1100);
+    log.pushPoint('pointermove', 1, 1, 'mouse', 1200);
+    const firsts = log.entries().map((e) => e.firstMs);
+    expect(firsts).toEqual([1000, 1100]);
   });
 
   it('describes raw values with their JS type', () => {

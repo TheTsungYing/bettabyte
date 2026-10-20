@@ -1,6 +1,8 @@
 export interface EventEntry {
   kind: string;
-  /** Wall-clock time (ms since epoch) of the latest occurrence. */
+  /** Wall-clock time (ms since epoch) of the first occurrence; entries stay ordered by it. */
+  firstMs: number;
+  /** Wall-clock time of the latest occurrence. */
   timeMs: number;
   count: number;
   text: string;
@@ -29,6 +31,7 @@ export function createEventLog(capacity = EVENT_LOG_CAPACITY): EventLog {
   // Preallocated ring: pointer events arrive at display rate and must not allocate.
   const ring: EventEntry[] = Array.from({ length: capacity }, () => ({
     kind: '',
+    firstMs: 0,
     timeMs: 0,
     count: 0,
     text: '',
@@ -44,6 +47,7 @@ export function createEventLog(capacity = EVENT_LOG_CAPACITY): EventLog {
   function append(kind: string, text: string, timeMs: number, x: number, y: number): void {
     const entry = ring[next] as EventEntry;
     entry.kind = kind;
+    entry.firstMs = timeMs;
     entry.timeMs = timeMs;
     entry.count = 1;
     entry.text = text;
@@ -91,8 +95,10 @@ export function formatClock(timeMs: number): string {
 }
 
 export function formatEntry(entry: EventEntry): string {
-  const parts = [formatClock(entry.timeMs), entry.kind];
-  if (entry.count > 1) parts.push(`x${entry.count}`);
+  const parts = [formatClock(entry.firstMs), entry.kind];
+  if (entry.count > 1) {
+    parts.push(`x${entry.count}/${((entry.timeMs - entry.firstMs) / 1000).toFixed(1)}s`);
+  }
   if (entry.text !== '') parts.push(entry.text);
   if (!Number.isNaN(entry.x)) parts.push(`${Math.round(entry.x)},${Math.round(entry.y)}`);
   return parts.join(' ');
