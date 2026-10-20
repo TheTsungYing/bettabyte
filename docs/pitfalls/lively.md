@@ -130,3 +130,10 @@
   - Library 是在 Lively 啟動時讀取的。直接放進 `%LOCALAPPDATA%\Lively Wallpaper\Library\wallpapers\<資料夾>` 的桌布，要重啟 Lively 才能用 `setwp` 套用。
   - 量資源用量：`scripts/measure-lively.ps1`。量的時候要關掉除錯面板，也不要開遠端除錯。
 - **驗證**：本專案階段 0 的實測全部用這個方法完成。
+
+## 游標的移動量要依實際經過的時間平均
+
+- **症狀**：游標只是慢慢移動，魚卻被嚇到。
+- **原因**：`platform/input.ts` 會累加兩個 sim tick 之間游標走過的路徑長度，sim 再用這個長度算游標速度。頁面的 rAF 變慢或停住時（瀏覽器分頁在背景被節流，或 Lively 暫停後恢復，見上面「暫停時 rAF 會停」），`pointermove` 照常累積，下一個 tick 就收到好幾秒份的移動量，看起來像突然甩了一下。
+- **正確做法**：`takeTravel(nowMs, dtSec)` 先把累積的路徑長度除以實際經過的時間，再換算成一個 tick 的移動量。一幀裡跑好幾個 tick 時，只有第一個 tick 拿到移動量，其他是 0；這只會讓速度看起來稍微低一點，不會造成誤判。
+- **驗證**：在 Claude 桌面版的內建瀏覽器實測，日期 2026-10-21。瀏覽器窗格隱藏時，rAF 每秒只跑約 1 次。修正前，慢慢移動游標，魚觸發了驚嚇；修正後，同一段移動只讓魚注視，游標停住 3 秒後去查看。單元測試見 `src/platform/input.test.ts`。這個坑是在瀏覽器驗證的，Lively 暫停期間是否還會收到 `pointermove`，沒有另外量。
