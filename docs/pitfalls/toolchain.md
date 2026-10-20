@@ -21,6 +21,13 @@
 - **正確做法**：多行中文 commit 訊息改用 Bash 工具傳入，例如 `git commit -F - <<'EOF' … EOF`，或把訊息檔放在專案內的短路徑。完成後用 `git log -1 --format=%s | od -An -tx1 | head -1` 檢查開頭不是 `ef bb bf`。
 - **驗證**：建立初始 commit 時實際遇到（2026-10）。
 
+## 建構子參數屬性不能用
+
+- **症狀**：`constructor(private readonly size: number) {}` 在 typecheck 時報 TS1294。
+- **原因**：`tsconfig.base.json` 開了 `erasableSyntaxOnly`，只允許能直接刪掉的型別語法；參數屬性會產生執行期程式碼。
+- **正確做法**：宣告欄位，在建構子裡指派。
+- **驗證**：實作 `src/render/fish/geometry.ts` 時遇到（2026-10）。
+
 ## Biome 2.5 的設定寫法
 
 - `linter.rules.preset: "recommended"` 取代了已棄用的 `recommended: true`。

@@ -36,7 +36,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 ## 硬規則
 
 1. sim 的時間只來自呼叫端傳入的 dt，亂數只來自種子 RNG。這樣同一個種子永遠能重播出同樣的結果。
-2. 行為類的改動，要在 sim 寫 Vitest 測試：固定種子、步進 N 個 tick、斷言狀態。渲染類的改動，要用瀏覽器預覽（`.claude/launch.json` 的 `vite`）親眼確認。
+2. 行為類的改動，要在 sim 寫 Vitest 測試：固定種子、步進 N 個 tick、斷言狀態。渲染類的改動，要用瀏覽器預覽（`.claude/launch.json` 的 `vite`；5173 被其他程式占用時用 `vite-alt`）親眼確認。
 3. 渲染迴圈重用暫存物件（`Vector3`、`Matrix4` 等），每幀不配置新物件。
 4. 新的視覺效果合併前，要在除錯面板確認幀時間，並符合 `docs/vision.md` 的資源目標。
 5. 所有資源打包在本地，執行時不連網；建置使用相對路徑（Vite `base: './'`）。
@@ -49,6 +49,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 |---|---|---|
 | Lively | `docs/pitfalls/lively.md` | 動到 Lively 橋接、`lively/*.json`、打包流程，或在 Lively 裡測試時 |
 | 效能 | `docs/pitfalls/performance.md` | 量 CPU／RAM／GPU、判斷新效果是否符合資源目標、調整幀率或解析度時 |
+| Three.js | `docs/pitfalls/threejs.md` | 寫 shader 注入或自訂 shader、調整顏色、霧或半透明物件時 |
 | 工具鏈 | `docs/pitfalls/toolchain.md` | 升級或新增 TS／Vite／Vitest／Biome，或調整 tsconfig、biome.json 時 |
 | 格式說明 | `docs/pitfalls/README.md` | 新增雷區時 |
 

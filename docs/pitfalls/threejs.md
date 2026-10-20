@@ -1,0 +1,33 @@
+# Three.js
+
+適用時機：寫 shader 注入（`onBeforeCompile`）、自訂 `ShaderMaterial`、調整顏色、霧或半透明物件時，先讀本檔。
+
+除非另外註明，以下結論的環境是 three 0.186.1，日期 2026-10-20。
+
+## 注入 shader 時找不到 chunk 不會報錯
+
+- **症狀**：升級 three 之後，魚停止擺動，但沒有任何錯誤。
+- **原因**：`onBeforeCompile` 裡用 `string.replace('#include <begin_vertex>', …)` 注入程式碼；chunk 改名時 `replace` 什麼都不做，shader 照常編譯。
+- **正確做法**：一律透過 `src/render/shader.ts` 的 `replaceOnce`，找不到就丟例外。`src/render/fish/deform.test.ts` 用 three 內建的 `ShaderLib` 原始碼檢查注入點還在，升級 three 時跑測試就會發現。所有魚的材質注入同一段程式碼，`customProgramCacheKey` 回傳固定字串即可。
+- **驗證**：`deform.test.ts` 對沒有 chunk 的 shader 斷言會丟例外。
+
+## 霧在色彩空間轉換之後才混色
+
+- **症狀**：自訂背景的顏色和被霧蓋住的物件對不上，遠處看得到接縫。
+- **原因**：內建材質的片段 shader 順序是 `tonemapping_fragment`、`colorspace_fragment`，最後才是 `fog_fragment`。`fogColor` 以輸出色彩空間（sRGB）傳入，所以完全被霧蓋住的像素，螢幕上就是 `Fog` 設定的 hex 顏色，不受色調映射影響。
+- **正確做法**：自訂 `ShaderMaterial` 直接輸出 sRGB 值時，用 `new Color().setHex(hex, LinearSRGBColorSpace)` 把 hex 原樣傳進 shader；背景在地平線處用和 `Fog` 相同的 hex，底砂再用自訂的霧係數在遠端淡出，就沒有接縫。
+- **驗證**：讀 `ShaderLib/meshphysical.glsl.js` 的 chunk 順序和 `WebGLMaterials.js` 的 `refreshFogUniforms`；瀏覽器預覽中底砂遠端和背景無接縫。
+
+## 頂點顏色要給線性值
+
+- **症狀**：用 hex 換算的頂點顏色看起來比預期亮、偏灰。
+- **原因**：`BufferAttribute` 裡的顏色被當成線性值；`new Color(hex)` 會先把 sRGB 轉成線性值。
+- **正確做法**：頂點顏色一律從 `new Color(hex)` 取 `r/g/b` 再寫進 attribute，不要自己除以 255。顏色 attribute 的 `itemSize` 是 4 時，three 會自動啟用頂點 alpha（`vertexColors` 要開、材質要 `transparent`）。
+- **驗證**：`WebGLPrograms.js` 中 `vertexAlphas` 的條件；魚鰭的邊緣透明度照預期出現。
+
+## 雙面半透明物件會畫兩次
+
+- **症狀**：魚鰭彎曲處出現明暗交界的直線；draw calls 比 mesh 數多。
+- **原因**：`transparent` 加 `side: DoubleSide` 時，three 先畫背面再畫正面。曲面上朝向相機的部分和背向的部分分在兩次繪製，光照法線也相反。
+- **正確做法**：魚鰭用一個 mesh，`depthWrite: false`，固定的繪製順序（胸鰭、腹鰭、臀鰭、背鰭、尾鰭）；會和尾鰭重疊的背鰭、臀鰭，在前後端讓 alpha 淡出，避免在尾鰭上畫出硬邊。
+- **驗證**：瀏覽器預覽目視確認。
