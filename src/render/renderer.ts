@@ -57,7 +57,9 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    // MSAA roughly doubled GPU load on an iGPU at 1080p (docs/pitfalls/performance.md); the
+    // fish is small, dark on dark, and its fins already fade out at the edges.
+    antialias: false,
     powerPreference: 'low-power',
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
