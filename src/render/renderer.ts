@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { clamp, lerp } from '../sim/math';
 import type { TankBounds, WorldView } from '../sim/world';
 
-/** Upper bound on devicePixelRatio before renderScale is applied; keeps 4K/HiDPI affordable. */
-export const MAX_DEVICE_PIXEL_RATIO = 2;
+/** Upper bound on devicePixelRatio before renderScale is applied; fill rate dominates GPU cost (ADR 0004). */
+export const MAX_DEVICE_PIXEL_RATIO = 1;
 
 export interface RendererOptions {
   /** Multiplier on the capped device pixel ratio (Lively `renderScale`, 0.5 to 1). */

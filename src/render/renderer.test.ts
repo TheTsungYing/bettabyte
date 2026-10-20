@@ -6,7 +6,7 @@ describe('computePixelRatio', () => {
     expect(computePixelRatio(1, 1)).toBe(1);
     expect(computePixelRatio(3, 1)).toBe(MAX_DEVICE_PIXEL_RATIO);
     expect(computePixelRatio(3, 0.5)).toBe(MAX_DEVICE_PIXEL_RATIO * 0.5);
-    expect(computePixelRatio(1.5, 0.8)).toBeCloseTo(1.2);
+    expect(computePixelRatio(1.5, 0.8)).toBeCloseTo(0.8);
   });
 
   it('falls back to 1 for invalid device pixel ratios', () => {
