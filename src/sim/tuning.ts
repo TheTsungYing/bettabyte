@@ -29,6 +29,8 @@ export interface FishTuning {
   readonly cruiseSpeedGain: number;
   /** Pectoral braking while hovering (per second); without it a hover drifts into walls. */
   readonly hoverBrake: number;
+  /** Backward acceleration (BL/s^2) when sculling in reverse; against the hover brake it tops out near 0.5 BL/s. */
+  readonly reverseAccel: number;
 
   /** Turn-rate ceilings (rad/s) per gait. */
   readonly turnRateHover: number;
@@ -98,6 +100,7 @@ export const DEFAULT_FISH_TUNING: FishTuning = {
   cruiseThrustMax: 0.35,
   cruiseSpeedGain: 2,
   hoverBrake: 2.5,
+  reverseAccel: 1.5,
 
   turnRateHover: 2,
   turnRateCruise: 3.5,
@@ -137,4 +140,117 @@ export const DEFAULT_FISH_TUNING: FishTuning = {
   wanderYaw: 0.5,
   wanderPitch: 0.15,
   wanderRate: 0.15,
+};
+
+/**
+ * Every number that shapes what the fish notices, feels and chooses. Speeds of the pointer are
+ * measured along the front glass in BL/s; times in seconds. The fields marked "debug slider" are
+ * mutable so the debug panel can tune them live; the sim reads them every tick.
+ */
+export interface MindTuning {
+  /** Full angle of the field of view (rad); the rest, straight behind, is the blind spot. */
+  fieldOfView: number;
+  /** Lateral line reach (BL) and the pointer speeds (BL/s) where it starts and saturates. */
+  lateralRange: number;
+  lateralSpeedMin: number;
+  lateralSpeedMax: number;
+  /** How far off (rad, either way) the lateral line may place a disturbance. */
+  lateralBlur: number;
+  /** Below this speed (BL/s) the pointer counts as still. */
+  moveSpeed: number;
+  /** A pointer still for this long is treated as gone (the owner may have left the screen). */
+  stillTimeout: number;
+  /** Confidence in the last known position halves this often while nothing is sensed. */
+  lastKnownHalfLife: number;
+  /** Time constant of the pointer's "usual" speed; a stimulus is a jump above it. */
+  calmSpeedTau: number;
+  /** Sudden speed (BL/s) where a pointer starts to look alarming, and where it is as bad as it gets. */
+  startleSpeedMin: number;
+  startleSpeedMax: number;
+  /** Seen motion only alarms within this distance (BL). */
+  startleReach: number;
+  /** Stimulus x sensitivity needed to startle, and the pause after a startle before another. */
+  startleThreshold: number;
+  startleRefractory: number;
+  /** Debug slider: multiplier on how easily the fish startles. */
+  startleSensitivity: number;
+
+  fearHalfLife: number;
+  /** Fear added by a startle, before temperament. */
+  startleFear: number;
+  /** Fear added per second by a stimulus of strength 1 that does not startle. */
+  stimulusFear: number;
+  /** Curiosity halves this often while nothing is sensed. */
+  curiosityHalfLife: number;
+  /** Rates (per second) at which curiosity follows interest up and down while something is sensed. */
+  curiosityRise: number;
+  curiosityFall: number;
+  /** Debug slider: multiplier on how interesting things are. */
+  curiosityGain: number;
+  /** Novelty lost per second while watching the pointer, and the time constant of its recovery. */
+  noveltyDrain: number;
+  noveltyRecoveryTau: number;
+  /** Absent this long, the pointer is news again when it returns. */
+  noveltyReturnAfter: number;
+
+  /** Energy per second: base cost, cost per BL/s, extra while bursting, recovery while still or resting. */
+  energyDrain: number;
+  energyDrainPerSpeed: number;
+  energyDrainBurst: number;
+  energyRecoverHover: number;
+  energyRecoverRest: number;
+
+  /** Debug slider: softmax temperature. Low = always the best score; high = more whimsical. */
+  temperature: number;
+  /** The current behavior's score is multiplied by this when comparing (hysteresis). */
+  inertia: number;
+  /** Another behavior must beat the current one by this much (after inertia) to interrupt it. */
+  switchMargin: number;
+  /** How often (s) a running behavior is reconsidered once its minimum time has passed. */
+  decisionInterval: number;
+
+  /** Debug slider: preferred distance (BL) from the pointer while watching it. */
+  watchDistance: number;
+}
+
+export const DEFAULT_MIND_TUNING: Readonly<MindTuning> = {
+  fieldOfView: (300 * Math.PI) / 180,
+  lateralRange: 4,
+  lateralSpeedMin: 4,
+  lateralSpeedMax: 12,
+  lateralBlur: Math.PI / 4,
+  moveSpeed: 0.3,
+  stillTimeout: 3,
+  lastKnownHalfLife: 20,
+  calmSpeedTau: 1.5,
+  startleSpeedMin: 8,
+  startleSpeedMax: 30,
+  startleReach: 6,
+  startleThreshold: 0.5,
+  startleRefractory: 4,
+  startleSensitivity: 1,
+
+  fearHalfLife: 5,
+  startleFear: 0.8,
+  stimulusFear: 0.6,
+  curiosityHalfLife: 15,
+  curiosityRise: 1,
+  curiosityFall: 0.3,
+  curiosityGain: 1,
+  noveltyDrain: 1 / 25,
+  noveltyRecoveryTau: 120,
+  noveltyReturnAfter: 10,
+
+  energyDrain: 0.003,
+  energyDrainPerSpeed: 0.006,
+  energyDrainBurst: 0.05,
+  energyRecoverHover: 0.01,
+  energyRecoverRest: 0.03,
+
+  temperature: 0.12,
+  inertia: 1.25,
+  switchMargin: 0.05,
+  decisionInterval: 0.5,
+
+  watchDistance: 1.5,
 };

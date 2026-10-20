@@ -1,3 +1,6 @@
+import type { NoiseFunction2D } from 'simplex-noise';
+import { type BehaviorState, createBehavior, createBehaviorOutput } from './behaviors';
+import { type BrainState, createBrain, stepBrain } from './brain';
 import {
   copySwimPose,
   createGaitState,
@@ -14,20 +17,23 @@ import {
   type LocomotionCommand,
   speedOf,
   stepLocomotion,
+  type TankBounds,
 } from './locomotion';
 import { TAU, wrapAngle } from './math';
+import { createMind, type Mind, stepMind } from './mind';
 import {
-  chooseIntent,
-  createIntent,
-  type IntentContext,
-  type IntentOutput,
-  type IntentState,
-  stepIntent,
-} from './wander';
-
+  createPerception,
+  type Perception,
+  type PointerStimulus,
+  stepPerception,
+} from './perception';
+import type { Rng } from './rng';
+import type { Temperament } from './temperament';
+import type { FishTuning, MindTuning } from './tuning';
 /**
- * The fish as three layers: intent (what to do, Phase 2 replaces it), gait (how to swim it) and
- * locomotion (the body). `prev*` hold the previous tick for the renderer to interpolate.
+ * The fish senses (perception), feels (mind), decides (brain, which runs a behavior), and swims
+ * it through the gait and locomotion layers. `prev*` hold the previous tick for the renderer to
+ * interpolate.
  */
 export interface Fish {
   body: Kinematics;
@@ -35,7 +41,10 @@ export interface Fish {
   pose: SwimPose;
   prevPose: SwimPose;
   gait: GaitState;
-  intent: IntentState;
+  perception: Perception;
+  mind: Mind;
+  brain: BrainState;
+  behavior: BehaviorState;
   /**
    * Unwrapped yaw of the last ticks, newest first. The renderer bends the body by how the
    * heading changed recently: the tail still points where the head pointed a moment ago.
@@ -48,7 +57,18 @@ export const YAW_HISTORY_LENGTH = 12;
 // Phases are unwrapped for interpolation; rewound together well before float precision suffers.
 const PHASE_WRAP = TAU * 4096;
 
-export function createFish(ctx: IntentContext): Fish {
+/** What the fish needs from the world around it. */
+export interface FishContext {
+  readonly rng: Rng;
+  readonly noise: NoiseFunction2D;
+  readonly timeSec: number;
+  readonly bounds: TankBounds;
+  readonly tuning: FishTuning;
+  readonly mindTuning: Readonly<MindTuning>;
+  readonly temperament: Readonly<Temperament>;
+}
+
+export function createFish(ctx: FishContext): Fish {
   const { rng, bounds, tuning } = ctx;
   const start = {
     x: (rng() * 2 - 1) * bounds.halfWidth * 0.5,
@@ -56,26 +76,22 @@ export function createFish(ctx: IntentContext): Fish {
     z: (rng() * 2 - 1) * bounds.halfDepth * 0.3,
   };
   const yaw = (rng() * 2 - 1) * Math.PI;
-  const body = createKinematics(start, yaw);
-  const fish: Fish = {
-    body,
+  return {
+    body: createKinematics(start, yaw),
     prevBody: createKinematics(start, yaw),
     pose: createSwimPose(),
     prevPose: createSwimPose(),
     gait: createGaitState(tuning),
-    intent: createIntent(start, yaw),
+    perception: createPerception(),
+    mind: createMind(),
+    brain: createBrain(),
+    // A short hover to begin with; the brain picks properly once it ends.
+    behavior: createBehavior(start, yaw),
     yawHistory: new Array<number>(YAW_HISTORY_LENGTH).fill(yaw),
   };
-  chooseIntent(fish.intent, ctx, body);
-  return fish;
 }
 
-const intentOut: IntentOutput = {
-  desiredYaw: 0,
-  desiredPitch: 0,
-  vigor: 1,
-  request: { speed: 0, burst: false },
-};
+const behaviorOut = createBehaviorOutput();
 const command: LocomotionCommand = {
   desiredYaw: 0,
   desiredPitch: 0,
@@ -83,6 +99,7 @@ const command: LocomotionCommand = {
   maxTurnRate: 0,
   turnAccel: 0,
   brake: 0,
+  reverse: 0,
 };
 
 function recordYaw(fish: Fish): void {
@@ -103,21 +120,53 @@ function rewindPhases(fish: Fish): void {
   }
 }
 
-export function stepFish(fish: Fish, ctx: IntentContext, dtSec: number): void {
+export function stepFish(
+  fish: Fish,
+  ctx: FishContext,
+  input: Readonly<PointerStimulus>,
+  dtSec: number,
+): void {
   const { tuning } = ctx;
   copyKinematics(fish.prevBody, fish.body);
   copySwimPose(fish.prevPose, fish.pose);
 
-  stepIntent(fish.intent, ctx, fish.body, fish.gait, dtSec, intentOut);
   const speed = speedOf(fish.body) / tuning.bodyLength;
-  stepGait(fish.gait, fish.pose, intentOut.request, speed, tuning, ctx.rng, dtSec);
+  stepPerception(fish.perception, input, fish.body, tuning, ctx.mindTuning, ctx.rng, dtSec);
+  stepMind(
+    fish.mind,
+    {
+      perception: fish.perception,
+      speed,
+      gait: fish.gait.name,
+      resting: fish.behavior.name === 'rest',
+      attending: fish.behavior.name === 'watch' || fish.behavior.name === 'investigate',
+      temperament: ctx.temperament,
+      tuning: ctx.mindTuning,
+    },
+    dtSec,
+  );
+  stepBrain(
+    fish.brain,
+    fish.behavior,
+    {
+      ...ctx,
+      body: fish.body,
+      gait: fish.gait,
+      perception: fish.perception,
+      mind: fish.mind,
+    },
+    dtSec,
+    behaviorOut,
+  );
+  stepGait(fish.gait, fish.pose, behaviorOut.request, speed, tuning, ctx.rng, dtSec);
 
-  command.desiredYaw = intentOut.desiredYaw;
-  command.desiredPitch = intentOut.desiredPitch;
+  command.desiredYaw = behaviorOut.desiredYaw;
+  command.desiredPitch = behaviorOut.desiredPitch;
   command.thrust = fish.gait.thrust;
-  command.maxTurnRate = turnRateFor(fish.gait.name, tuning) * intentOut.vigor;
-  command.turnAccel = tuning.turnAccel * intentOut.vigor;
+  command.maxTurnRate = turnRateFor(fish.gait.name, tuning) * behaviorOut.vigor;
+  command.turnAccel = tuning.turnAccel * behaviorOut.vigor;
   command.brake = fish.gait.name === 'hover' ? tuning.hoverBrake : 0;
+  command.reverse = behaviorOut.reverse;
   stepLocomotion(fish.body, command, tuning, ctx.bounds, dtSec);
   recordYaw(fish);
   rewindPhases(fish);

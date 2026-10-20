@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from './rng';
+import { scriptedPointer } from './testing';
 import { createWorld, type SimInput, stepWorld, type World } from './world';
 
 const DT = 0.1;
-const NO_POINTER: SimInput = { pointer: null };
+const NO_POINTER: SimInput = { pointer: null, pointerTravel: 0 };
 
 function run(world: World, steps: number, input: SimInput = NO_POINTER): World {
   for (let i = 0; i < steps; i++) stepWorld(world, DT, input);
@@ -31,16 +32,18 @@ describe('world', () => {
       const { halfWidth, halfHeight, halfDepth } = world.bounds;
       const bl = world.tuning.bodyLength;
       const inputRng = createRng(99);
+      const pointer = scriptedPointer(world.bounds);
       let minClearance = Number.POSITIVE_INFINITY;
       let travelled = 0;
       for (let i = 0; i < 10_000; i++) {
         const phase = Math.floor(i / 1000) % 3;
+        // Nothing; a pointer jumping wildly over the glass (startles); a slow, gentle one.
         const input: SimInput =
           phase === 0
             ? NO_POINTER
             : phase === 1
-              ? { pointer: { x: inputRng() * 2 - 1, y: inputRng() * 2 - 1 } }
-              : { pointer: { x: 50, y: -50 } };
+              ? pointer.moveTo((inputRng() * 2 - 1) * halfWidth, (inputRng() * 2 - 1) * halfHeight)
+              : pointer.moveTo(Math.sin(i * 0.01) * halfWidth, Math.cos(i * 0.013) * halfHeight);
         stepWorld(world, DT, input);
         const { position: p } = world.fish.body;
         const { position: q } = world.fish.prevBody;

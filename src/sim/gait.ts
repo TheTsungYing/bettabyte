@@ -36,8 +36,10 @@ export interface SwimPose {
 export interface GaitRequest {
   /** Desired speed, BL/s. */
   speed: number;
-  /** Start a burst now (ignored while already bursting or gliding). */
+  /** Start a burst now (ignored while already bursting, and while gliding unless `burstBeats` is set). */
   burst: boolean;
+  /** Tail beats for this burst; 0 picks a random count. A set count also cuts a glide short (a startle). */
+  burstBeats?: number;
 }
 
 export function createGaitState(tuning: FishTuning): GaitState {
@@ -90,13 +92,20 @@ function nextGait(
   // Hysteresis between hovering and cruising so the fish does not flicker between them.
   const wantsToMove = request.speed > tuning.hoverSpeed * 1.5;
   const wantsToStop = request.speed < tuning.hoverSpeed;
+  const beats = request.burstBeats ?? 0;
+  const forced = request.burst && beats > 0;
+  if (forced && gait.name === 'glide') {
+    gait.burstSec = beats / tuning.burstTailHz;
+    enter(gait, 'burst');
+    return;
+  }
   switch (gait.name) {
     case 'hover':
     case 'cruise':
       if (request.burst) {
         const span = tuning.burstBeatsMax - tuning.burstBeatsMin + 1;
-        const beats = tuning.burstBeatsMin + Math.floor(rng() * span);
-        gait.burstSec = beats / tuning.burstTailHz;
+        const count = forced ? beats : tuning.burstBeatsMin + Math.floor(rng() * span);
+        gait.burstSec = count / tuning.burstTailHz;
         enter(gait, 'burst');
       } else if (gait.name === 'hover' && wantsToMove) {
         enter(gait, 'cruise');

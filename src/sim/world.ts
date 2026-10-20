@@ -1,21 +1,32 @@
 import { createNoise2D, type NoiseFunction2D } from 'simplex-noise';
 import { createFish, type Fish, stepFish } from './fish';
 import type { TankBounds } from './locomotion';
+import type { PointerStimulus } from './perception';
 import { createRng, type Rng } from './rng';
-import { DEFAULT_FISH_TUNING, type FishTuning } from './tuning';
+import { DEFAULT_TEMPERAMENT, type Temperament } from './temperament';
+import {
+  DEFAULT_FISH_TUNING,
+  DEFAULT_MIND_TUNING,
+  type FishTuning,
+  type MindTuning,
+} from './tuning';
 
 export type { TankBounds } from './locomotion';
 export type { Vec3 } from './vec3';
 
-export interface SimInput {
-  /** Pointer in normalized coordinates [-1, 1] (+y up), or null when unknown. */
-  readonly pointer: { readonly x: number; readonly y: number } | null;
-}
+/**
+ * Everything from outside the sim for one step. The platform projects the pointer onto the
+ * front glass (tank coordinates) and measures how far it travelled since the previous step.
+ */
+export type SimInput = PointerStimulus;
 
 export interface World {
   readonly seed: number;
   readonly bounds: TankBounds;
   readonly tuning: FishTuning;
+  /** Mutable so the debug panel can tune it live; an input like the pointer. */
+  readonly mindTuning: MindTuning;
+  readonly temperament: Temperament;
   readonly rng: Rng;
   readonly noise: NoiseFunction2D;
   tick: number;
@@ -34,6 +45,8 @@ export interface WorldView {
   readonly dtSec: number;
   readonly bounds: TankBounds;
   readonly tuning: FishTuning;
+  readonly mindTuning: Readonly<MindTuning>;
+  readonly temperament: Readonly<Temperament>;
   readonly fish: DeepReadonly<Fish>;
 }
 
@@ -46,15 +59,28 @@ export function createWorld(
 ): World {
   const rng = createRng(seed);
   const noise = createNoise2D(rng);
-  const fish = createFish({ rng, noise, timeSec: 0, bounds, tuning });
-  return { seed, bounds, tuning, rng, noise, tick: 0, timeSec: 0, dtSec: 0, fish };
+  const mindTuning = { ...DEFAULT_MIND_TUNING };
+  const temperament = { ...DEFAULT_TEMPERAMENT };
+  const fish = createFish({ rng, noise, timeSec: 0, bounds, tuning, mindTuning, temperament });
+  return {
+    seed,
+    bounds,
+    tuning,
+    mindTuning,
+    temperament,
+    rng,
+    noise,
+    tick: 0,
+    timeSec: 0,
+    dtSec: 0,
+    fish,
+  };
 }
 
-/** The fish ignores `input` until Phase 2 gives it senses; platform already supplies it. */
-export function stepWorld(world: World, dtSec: number, _input: SimInput): void {
+export function stepWorld(world: World, dtSec: number, input: SimInput): void {
   if (!(dtSec > 0) || !Number.isFinite(dtSec)) return;
   world.tick += 1;
   world.timeSec += dtSec;
   world.dtSec = dtSec;
-  stepFish(world.fish, world, dtSec);
+  stepFish(world.fish, world, input, dtSec);
 }

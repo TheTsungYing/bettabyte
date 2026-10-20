@@ -1,7 +1,7 @@
-import { halfExtent, type TankBounds } from './locomotion';
-import { clamp } from './math';
+import { forwardOf, halfExtent, type Kinematics, speedOf, type TankBounds } from './locomotion';
+import { clamp, TAU, wrapAngle } from './math';
 import type { FishTuning } from './tuning';
-import { AXES, type Axis, setVec3, type Vec3 } from './vec3';
+import { AXES, type Axis, setVec3, type Vec3, vec3 } from './vec3';
 
 /**
  * Wall comfort zone for one axis: the configured margin, capped so the middle stays free. Floor
@@ -75,4 +75,126 @@ export function isComfortable(
     if (Math.abs(point[axis]) > limit) return false;
   }
   return true;
+}
+
+/** Inner edge of the comfortable middle along one axis, with some slack for picking targets. */
+export function comfortLimit(bounds: TankBounds, axis: Axis, tuning: FishTuning): number {
+  return (halfExtent(bounds, axis) - wallMarginFor(bounds, axis, tuning)) * 0.8;
+}
+
+/** Clamps `point` into the comfortable middle of the tank, in place. */
+export function clampToComfort(point: Vec3, bounds: TankBounds, tuning: FishTuning): Vec3 {
+  for (const axis of AXES) {
+    const limit = comfortLimit(bounds, axis, tuning);
+    point[axis] = clamp(point[axis], -limit, limit);
+  }
+  return point;
+}
+
+/** Turns larger than this (rad) are U-turns: they go round through open water. */
+const U_TURN = 2;
+
+/** Horizontal distance from `position` to the tank wall along (dx, dz). */
+export function roomAlong(
+  position: Readonly<Vec3>,
+  dx: number,
+  dz: number,
+  bounds: TankBounds,
+): number {
+  let room = Number.POSITIVE_INFINITY;
+  if (dx > 1e-6) room = Math.min(room, (bounds.halfWidth - position.x) / dx);
+  if (dx < -1e-6) room = Math.min(room, (-bounds.halfWidth - position.x) / dx);
+  if (dz > 1e-6) room = Math.min(room, (bounds.halfDepth - position.z) / dz);
+  if (dz < -1e-6) room = Math.min(room, (-bounds.halfDepth - position.z) / dz);
+  return room;
+}
+
+/**
+ * A U-turn sweeps a circle out to one side. The shortest way round may sweep toward the glass,
+ * so turn toward whichever side (left or right of the fish) has more room.
+ */
+export function turnThroughOpenWater(
+  desiredYaw: number,
+  body: Readonly<Kinematics>,
+  bounds: TankBounds,
+): number {
+  const turn = wrapAngle(desiredYaw - body.yaw);
+  if (Math.abs(turn) < U_TURN) return desiredYaw;
+  // The fish's left is its forward rotated +90 degrees about +y.
+  const leftX = -Math.sin(body.yaw);
+  const leftZ = -Math.cos(body.yaw);
+  const roomLeft = roomAlong(body.position, leftX, leftZ, bounds);
+  const roomRight = roomAlong(body.position, -leftX, -leftZ, bounds);
+  const side = roomLeft >= roomRight ? 1 : -1;
+  if (Math.sign(turn) === side) return desiredYaw;
+  // Ask for less than half a turn so the controller cannot take the short way back.
+  return body.yaw + side * Math.min(TAU - Math.abs(turn), U_TURN);
+}
+
+/**
+ * Slowest deliberate swim (BL/s), just above the hover threshold. Arrive and wall slow-downs
+ * stop here: below it the gait drops to a braking hover and the fish would stall short of its
+ * goal.
+ */
+export const CRAWL_SPEED = 0.35;
+
+const forward = vec3();
+const wallPush = vec3();
+const blended = vec3();
+
+/**
+ * Bends `heading` away from nearby walls and returns the speed to ask for. Every behavior goes
+ * through here, so none of them can steer the fish into the glass. `active` is true while the
+ * behavior wants to move (or the fish is still coasting); `finished` lets arrive stop short.
+ */
+export function keepClear(
+  heading: { yaw: number; pitch: number },
+  wantSpeed: number,
+  active: boolean,
+  finished: boolean,
+  body: Readonly<Kinematics>,
+  bounds: TankBounds,
+  tuning: FishTuning,
+): number {
+  if (!active) return wantSpeed;
+  forwardOf(body.yaw, body.pitch, forward);
+  const speed = speedOf(body);
+  const urgency = avoidWalls(body.position, forward, speed, bounds, tuning, wallPush);
+  let result = wantSpeed;
+  if (urgency > 0) {
+    forwardOf(heading.yaw, heading.pitch, blended);
+    blended.x += wallPush.x * tuning.wallWeight;
+    blended.y += wallPush.y * tuning.wallWeight;
+    blended.z += wallPush.z * tuning.wallWeight;
+    headingOf(blended, heading.yaw, heading);
+    // Slow down near a wall: a tighter turning circle and more time to turn.
+    result *= 1 - 0.8 * urgency;
+  }
+  if (!finished) result = Math.max(result, CRAWL_SPEED);
+  heading.yaw = turnThroughOpenWater(heading.yaw, body, bounds);
+  return result;
+}
+
+const behind = vec3();
+
+/**
+ * How hard the fish may back up (0-1) without its tail entering a wall's comfort zone. Backing
+ * is slow pectoral sculling; wall steering only looks ahead, so it is checked separately.
+ */
+export function safeReverse(
+  reverse: number,
+  body: Readonly<Kinematics>,
+  bounds: TankBounds,
+  tuning: FishTuning,
+): number {
+  if (reverse <= 0) return 0;
+  forwardOf(body.yaw, body.pitch, forward);
+  const reach = tuning.bodyLength;
+  setVec3(
+    behind,
+    body.position.x - forward.x * reach,
+    body.position.y - forward.y * reach,
+    body.position.z - forward.z * reach,
+  );
+  return isComfortable(behind, bounds, tuning) ? reverse : 0;
 }

@@ -38,6 +38,8 @@ export interface LocomotionCommand {
   turnAccel: number;
   /** Extra drag (per second) from flared pectoral fins; how a hovering fish holds station. */
   brake: number;
+  /** Backing up with the pectoral fins, 0-1 of `reverseAccel`; bettas can scull backwards slowly. */
+  reverse: number;
 }
 
 export function createKinematics(position: Readonly<Vec3>, yaw: number): Kinematics {
@@ -130,7 +132,7 @@ export function stepLocomotion(
   v.x = (v.x - along * forward.x) * lateralKeep;
   v.y = (v.y - along * forward.y) * lateralKeep;
   v.z = (v.z - along * forward.z) * lateralKeep;
-  along += thrust * dtSec;
+  along += (thrust - clamp(command.reverse, 0, 1) * tuning.reverseAccel * bl) * dtSec;
   // Implicit drag: stable for any dt, and a glide decays smoothly toward rest.
   const dragRate = (tuning.quadraticDrag * Math.abs(along)) / bl + tuning.linearDrag;
   along /= 1 + dragRate * dtSec;

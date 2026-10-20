@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { BehaviorName } from './behaviors';
 import { GAIT_NAMES, type GaitName } from './gait';
 import { speedOf } from './locomotion';
-import { INTENT_KINDS, type IntentKind } from './wander';
 import { createWorld, stepWorld } from './world';
 
 const DT = 0.1;
@@ -10,7 +10,7 @@ const SEEDS = [1, 2, 3, 4];
 
 interface Run {
   gaitTicks: Record<GaitName, number>;
-  intents: Set<IntentKind>;
+  behaviors: Set<BehaviorName>;
   /** Gait entered right after each burst. */
   afterBurst: GaitName[];
   longestBurstSec: number;
@@ -24,7 +24,7 @@ function simulate(seed: number, ticks: number): Run {
   const bl = world.tuning.bodyLength;
   const run: Run = {
     gaitTicks: { hover: 0, cruise: 0, burst: 0, glide: 0 },
-    intents: new Set(),
+    behaviors: new Set(),
     afterBurst: [],
     longestBurstSec: 0,
     maxSpeedBl: 0,
@@ -34,10 +34,10 @@ function simulate(seed: number, ticks: number): Run {
   let previous = world.fish.gait.name;
   let burstSec = 0;
   for (let i = 0; i < ticks; i++) {
-    stepWorld(world, DT, { pointer: null });
-    const { gait, body, intent } = world.fish;
+    stepWorld(world, DT, { pointer: null, pointerTravel: 0 });
+    const { gait, body, behavior } = world.fish;
     run.gaitTicks[gait.name]++;
-    run.intents.add(intent.kind);
+    run.behaviors.add(behavior.name);
     if (gait.name === 'burst') burstSec += DT;
     if (previous === 'burst' && gait.name !== 'burst') {
       run.afterBurst.push(gait.name);
@@ -56,10 +56,11 @@ describe('fish over ten minutes', () => {
   const runs = SEEDS.map((seed) => simulate(seed, TEN_MINUTES));
   const tuning = createWorld(0).tuning;
 
-  it('uses all four gaits and all four intents', () => {
+  it('uses all four gaits and every behavior a fish left alone has', () => {
+    const alone: BehaviorName[] = ['explore', 'hover', 'look', 'dash', 'rest'];
     for (const run of runs) {
       for (const gait of GAIT_NAMES) expect(run.gaitTicks[gait]).toBeGreaterThan(0);
-      for (const kind of INTENT_KINDS) expect(run.intents.has(kind)).toBe(true);
+      for (const name of alone) expect(run.behaviors.has(name)).toBe(true);
     }
   });
 
@@ -100,7 +101,7 @@ describe('yaw history', () => {
   it('keeps the unwrapped heading of recent ticks, newest first', () => {
     const world = createWorld(5);
     for (let i = 0; i < 300; i++) {
-      stepWorld(world, DT, { pointer: null });
+      stepWorld(world, DT, { pointer: null, pointerTravel: 0 });
       const { yawHistory, body } = world.fish;
       expect(Math.cos(yawHistory[0] ?? Number.NaN)).toBeCloseTo(Math.cos(body.yaw));
       expect(Math.sin(yawHistory[0] ?? Number.NaN)).toBeCloseTo(Math.sin(body.yaw));
