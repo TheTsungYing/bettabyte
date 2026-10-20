@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { clamp } from '../sim/math';
-import type { TankBounds, WorldView } from '../sim/world';
+import type { TankBounds, Vec3, WorldView } from '../sim/world';
+import { createDebugMarkers } from './debug-markers';
 import { createFishView } from './fish/fish-view';
+import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
 import { createTank, type Tank } from './tank';
 
 /** Upper bound on devicePixelRatio before renderScale is applied; fill rate dominates GPU cost (ADR 0004). */
@@ -28,8 +30,12 @@ export interface Renderer {
   render(world: WorldView, alpha: number, timeSec: number): void;
   resize(): void;
   setRenderScale(scale: number): void;
-  /** Shows debug markers in the tank (the current intent's target). */
+  /** Shows debug markers in the tank: senses, pointer, last known position, behavior target. */
   setDebugVisible(visible: boolean): void;
+  /** Projects a normalized pointer position (+y up) onto the front glass of `bounds`. */
+  pointerToGlass(x: number, y: number, bounds: TankBounds, out: Vec3): Vec3;
+  /** Sim units on the front glass per CSS pixel, for converting pointer travel. */
+  glassUnitsPerPixel(bounds: TankBounds): number;
   readonly stats: Readonly<RenderStats>;
   dispose(): void;
 }
@@ -80,12 +86,8 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   const fish = createFishView();
   scene.add(fish.group);
 
-  const marker = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.03),
-    new THREE.MeshBasicMaterial({ color: 0xffd23f, wireframe: true, fog: false }),
-  );
-  marker.visible = false;
-  scene.add(marker);
+  const markers = createDebugMarkers();
+  scene.add(markers.group);
 
   let tank: Tank | null = null;
   let tankBounds: TankBounds | null = null;
@@ -106,6 +108,7 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     const distance = (halfExtent * FRAME_MARGIN) / Math.tan(halfFov) + bounds.halfDepth;
     camera.position.set(0, bounds.halfHeight * CAMERA_RISE, distance);
     camera.lookAt(0, -bounds.halfHeight * CAMERA_DIP, 0);
+    camera.updateMatrixWorld();
     tank?.fitBackdrop(camera);
   }
 
@@ -127,11 +130,7 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
       ensureTank(world.bounds);
       fish.update(world, alpha, timeSec);
       tank?.placeShadow(fish.group.position, fish.group.rotation.y, world.tuning.bodyLength);
-      if (marker.visible) {
-        const { target } = world.fish.intent;
-        marker.position.set(target.x, target.y, target.z);
-        marker.rotation.y = timeSec;
-      }
+      markers.update(world, fish.group, timeSec);
       renderer.render(scene, camera);
       const { info } = renderer;
       stats.drawCalls = info.render.calls;
@@ -145,14 +144,21 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
       resize();
     },
     setDebugVisible(visible) {
-      marker.visible = visible;
+      markers.group.visible = visible;
+    },
+    pointerToGlass(x, y, bounds, out) {
+      ensureTank(bounds);
+      return pointerToGlass(camera, bounds, x, y, out);
+    },
+    glassUnitsPerPixel(bounds) {
+      ensureTank(bounds);
+      return glassUnitsPerPixel(camera, bounds, canvas.clientHeight);
     },
     stats,
     dispose() {
       fish.dispose();
       tank?.dispose();
-      marker.geometry.dispose();
-      marker.material.dispose();
+      markers.dispose();
       renderer.dispose();
     },
   };
