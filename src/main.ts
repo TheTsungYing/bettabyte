@@ -1,3 +1,4 @@
+import { createDebugControls } from './debug/controls';
 import { createEventLog, describeValue } from './debug/event-log';
 import { createDebugOverlay, isDebugRequested, type SeedInfo } from './debug/overlay';
 import { watchPageEvents } from './debug/probe';
@@ -6,7 +7,8 @@ import { DEFAULT_SETTINGS, installLivelyBridge, type Settings } from './platform
 import { createLoop, pauseWhenHidden } from './platform/loop';
 import { createSafeStorage, type SafeStorage } from './platform/storage';
 import { createRenderer } from './render/renderer';
-import { createWorld, stepWorld } from './sim/world';
+import { vec3 } from './sim/vec3';
+import { createWorld, type SimInput, stepWorld } from './sim/world';
 
 const SIM_HZ = 10;
 const SEED_KEY = 'bettabyte.seed';
@@ -36,11 +38,23 @@ function main(): void {
   const world = createWorld(seed.value);
   const renderer = createRenderer(canvas, { renderScale: settings.renderScale });
   const pointer = trackPointer(window);
+  const glassPoint = vec3();
+  const simInput: { -readonly [K in keyof SimInput]: SimInput[K] } = {
+    pointer: null,
+    pointerTravel: 0,
+  };
+  const step = (dtSec: number) => {
+    const p = pointer.position;
+    simInput.pointer = p ? renderer.pointerToGlass(p.x, p.y, world.bounds, glassPoint) : null;
+    simInput.pointerTravel =
+      pointer.takeTravel(performance.now(), dtSec) * renderer.glassUnitsPerPixel(world.bounds);
+    stepWorld(world, dtSec, simInput);
+  };
 
   const loop = createLoop({
     simHz: SIM_HZ,
     fpsCap: settings.fpsCap,
-    step: (dtSec) => stepWorld(world, dtSec, { pointer: pointer.position }),
+    step,
     render: (alpha) => renderer.render(world, alpha, world.timeSec + (alpha - 1) / SIM_HZ),
     onFrame: (stats) => overlay.recordFrame(stats.workMs),
     onPauseChanged: (reasons) =>
@@ -61,9 +75,12 @@ function main(): void {
     events,
     document.body,
   );
+  // Sliders only with ?debug: on the wallpaper a click on them would also reach the desktop.
+  const controls = debugFromUrl ? createDebugControls(world, document.body) : null;
   const syncDebug = () => {
     const visible = debugFromUrl || settings.showDebug;
     overlay.setVisible(visible);
+    controls?.setVisible(visible);
     renderer.setDebugVisible(visible);
   };
   syncDebug();
