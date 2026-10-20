@@ -91,6 +91,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 | `docs/adr/NNNN-slug.md` | 難以反悔、會讓人意外、而且有真實取捨的決定 |
 | `docs/pitfalls/<主題>.md` | 已驗證的坑 |
 | `docs/plans/plan_<slug>.md` | 單一任務的執行計畫 |
+| `docs/fish-model-spec.md` | 外部製作魚模型時的交付規格 |
 | `CHANGELOG.md` | 主人感受得到的變更 |
 
 每件事只寫在一個地方，其他地方用連結指過去。指令清單以 `package.json` 為準。

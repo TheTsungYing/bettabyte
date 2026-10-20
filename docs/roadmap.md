@@ -71,6 +71,7 @@
 
 | 問題 | 選項 | 傾向 | 何時決定 |
 |---|---|---|---|
+| 魚的模型改由 Blender 製作 | 主人有空時用 Blender（可搭配 AI 透過 MCP 或從圖片產生模型再修整）製作；委託他人製作；維持程式產生 | 改用 Blender 製作，照 [魚模型規格](fish-model-spec.md) 交付；動作仍由程式驅動 | 主人有空時；開始前寫 ADR 取代「模型來源：程式產生」 |
 | 長期保存 | 請主人開啟 Lively 的磁碟快取（`CefDiskCache`）／天性改由桌布 origin 推導，不必保存／提供匯出與匯入 | 天性由 origin 推導；信任與學習要求開啟磁碟快取，沒開時照常運作但不累積 | 階段 4 開始前 |
 
 長期保存的背景：Lively 預設每次重啟都會清空 localStorage，換 Library 資料夾時 origin 也會改變，見 [pitfalls/lively.md](pitfalls/lively.md#localstorage-預設在每次重啟-lively-時清空)。這也影響 [ADR 0003](adr/0003-interpretable-learning.md)「學習狀態存進 localStorage」的前提。
