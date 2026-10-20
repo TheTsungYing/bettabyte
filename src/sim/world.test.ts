@@ -14,46 +14,57 @@ describe('world', () => {
   it('is deterministic for the same seed', () => {
     const a = run(createWorld(42), 500);
     const b = run(createWorld(42), 500);
-    expect(a.fish.position).toEqual(b.fish.position);
+    expect(a.fish).toEqual(b.fish);
     expect(a.tick).toBe(500);
+    expect(a.dtSec).toBe(DT);
   });
 
   it('diverges for different seeds', () => {
     const a = run(createWorld(1), 200);
     const b = run(createWorld(2), 200);
-    expect(a.fish.position).not.toEqual(b.fish.position);
+    expect(a.fish.body.position).not.toEqual(b.fish.body.position);
   });
 
-  it('keeps the fish inside the tank over 10k steps, including extreme pointer input', () => {
-    const world = createWorld(7);
-    const { halfWidth, halfHeight, halfDepth } = world.bounds;
-    const inputRng = createRng(99);
-    let travelled = 0;
-    for (let i = 0; i < 10_000; i++) {
-      const phase = Math.floor(i / 1000) % 3;
-      const input: SimInput =
-        phase === 0
-          ? NO_POINTER
-          : phase === 1
-            ? { pointer: { x: inputRng() * 2 - 1, y: inputRng() * 2 - 1 } }
-            : { pointer: { x: 50, y: -50 } };
-      stepWorld(world, DT, input);
-      const { position: p, prevPosition: q } = world.fish;
-      expect(Math.abs(p.x)).toBeLessThanOrEqual(halfWidth);
-      expect(Math.abs(p.y)).toBeLessThanOrEqual(halfHeight);
-      expect(Math.abs(p.z)).toBeLessThanOrEqual(halfDepth);
-      travelled += Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+  it('keeps the fish clear of every wall over 10k steps, whatever the pointer does', () => {
+    for (const seed of [7, 8, 9]) {
+      const world = createWorld(seed);
+      const { halfWidth, halfHeight, halfDepth } = world.bounds;
+      const bl = world.tuning.bodyLength;
+      const inputRng = createRng(99);
+      let minClearance = Number.POSITIVE_INFINITY;
+      let travelled = 0;
+      for (let i = 0; i < 10_000; i++) {
+        const phase = Math.floor(i / 1000) % 3;
+        const input: SimInput =
+          phase === 0
+            ? NO_POINTER
+            : phase === 1
+              ? { pointer: { x: inputRng() * 2 - 1, y: inputRng() * 2 - 1 } }
+              : { pointer: { x: 50, y: -50 } };
+        stepWorld(world, DT, input);
+        const { position: p } = world.fish.body;
+        const { position: q } = world.fish.prevBody;
+        minClearance = Math.min(
+          minClearance,
+          halfWidth - Math.abs(p.x),
+          halfHeight - Math.abs(p.y),
+          halfDepth - Math.abs(p.z),
+        );
+        travelled += Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
+      }
+      // The locomotion clamp sits at `skin`; steering alone must keep the fish off it.
+      expect(minClearance / bl).toBeGreaterThan(world.tuning.skin + 0.05);
+      expect(travelled).toBeGreaterThan(20);
     }
-    expect(travelled).toBeGreaterThan(1);
   });
 
   it('ignores non-positive or non-finite dt', () => {
     const world = createWorld(3);
-    const before = { ...world.fish.position };
+    const before = JSON.parse(JSON.stringify(world.fish));
     stepWorld(world, 0, NO_POINTER);
     stepWorld(world, -1, NO_POINTER);
     stepWorld(world, Number.NaN, NO_POINTER);
     expect(world.tick).toBe(0);
-    expect(world.fish.position).toEqual(before);
+    expect(world.fish).toEqual(before);
   });
 });
