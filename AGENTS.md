@@ -54,7 +54,10 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 
 ## 標準改動流程
 
-1. 在 roadmap 找到所屬階段。較大的工作，先寫 `docs/plans/plan_<slug>.md`，請使用者核准後再動手。
+1. 在 roadmap 找到所屬階段。
+   - **開始新階段**：先讀 roadmap、相關 ADR 和 pitfalls，能查的事實自己查清楚。再用 grilling 只問屬於主人的決定（外觀、手感、範圍、取捨）；技術選擇自行決定，寫進計畫。結論寫入 `docs/plans/plan_<slug>.md` 的「決策」段，請使用者核准後再動手。
+   - **推翻 ADR**：一定要先 grill，結論寫成新的 ADR 取代舊的。
+   - **階段內的小工作**：不 grill。較大的先寫計畫並請使用者核准，小修直接動手。
 2. 大功能開分支 `feat/<kebab>` 或 `fix/<kebab>`；小修可以直接在 `main` 上做。
 3. 實作，並依硬規則 2 撰寫測試或目視確認。
 4. 完工檢查，全部通過才算完成：`npm run typecheck && npm run lint && npm test && npm run build`
