@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from '../../sim/math';
 import type { FishAppearance } from './appearance';
+import { FIN_RAYS_PER_REPEAT } from './textures';
 
 /** `aFin.y`: which part a vertex belongs to; the deform shader animates each kind differently. */
 export const FinKind = {
@@ -45,6 +46,7 @@ class MeshBuilder {
   readonly positions: number[] = [];
   readonly colors: number[] = [];
   readonly fins: number[] = [];
+  readonly uvs: number[] = [];
   readonly indices: number[] = [];
   private readonly colorSize: 3 | 4;
 
@@ -63,8 +65,11 @@ class MeshBuilder {
     color: THREE.Color,
     alpha: number,
     fin: readonly number[],
+    uvX = 0,
+    uvY = 0,
   ): number {
     this.positions.push(x, y, z);
+    this.uvs.push(uvX, uvY);
     this.colors.push(color.r, color.g, color.b);
     if (this.colorSize === 4) this.colors.push(alpha);
     this.fins.push(fin[0] ?? 0, fin[1] ?? 0, fin[2] ?? 0);
@@ -75,12 +80,16 @@ class MeshBuilder {
     this.indices.push(a, b, c);
   }
 
-  /** A (cols+1) x (rows+1) grid: s runs along the fin base, w from the base (0) to the rim (1). */
+  /**
+   * A (cols+1) x (rows+1) grid: s runs along the fin base, w from the base (0) to the rim (1).
+   * `rays` sets how many fin rays the texture draws across it.
+   */
   sheet(
     cols: number,
     rows: number,
     kind: number,
     side: number,
+    rays: number,
     point: (s: number, w: number, out: THREE.Vector3) => void,
     paint: (s: number, w: number, out: THREE.Color) => number,
   ): void {
@@ -93,7 +102,7 @@ class MeshBuilder {
         const s = i / cols;
         point(s, w, p);
         const alpha = paint(s, w, c);
-        this.vertex(p.x, p.y, p.z, c, alpha, [w, kind, side]);
+        this.vertex(p.x, p.y, p.z, c, alpha, [w, kind, side], (s * rays) / FIN_RAYS_PER_REPEAT, w);
       }
     }
     const stride = cols + 1;
@@ -111,6 +120,7 @@ class MeshBuilder {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, this.colorSize));
     geometry.setAttribute('aFin', new THREE.Float32BufferAttribute(this.fins, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(this.uvs, 2));
     geometry.setIndex(this.indices);
     geometry.computeVertexNormals();
     // The deform shader moves vertices well outside the rest pose; never cull the fish.
@@ -132,6 +142,21 @@ function ringU(i: number): number {
   return 0.5 * t + 0.5 * (1 - Math.cos((Math.PI / 2) * t));
 }
 
+/** Bulges on the rest surface: the eye sockets and the rim of the gill cover. */
+function surfaceBulge(u: number, phi: number, a: FishAppearance): number {
+  const eyeSide = Math.min(Math.abs(phi - EYE_PHI), Math.abs(phi - (Math.PI * 2 - EYE_PHI)));
+  const socket = 0.14 * Math.exp(-(((u - a.eye.at) / 0.045) ** 2) - (eyeSide / 0.4) ** 2);
+  const gill = 0.2 + 0.03 * Math.abs(Math.cos(phi));
+  const cover =
+    0.035 *
+    smoothstep(gill - 0.07, gill - 0.005, u) *
+    (1 - smoothstep(gill - 0.005, gill + 0.01, u));
+  return 1 + socket + cover;
+}
+
+/** Angle around the body (from the top) where the eyes sit. */
+const EYE_PHI = Math.acos(0.28);
+
 export function buildBodyGeometry(a: FishAppearance): THREE.BufferGeometry {
   const builder = new MeshBuilder(3);
   const section: Section = { halfHeight: 0, halfWidth: 0, centerY: 0 };
@@ -142,35 +167,37 @@ export function buildBodyGeometry(a: FishAppearance): THREE.BufferGeometry {
   const color = new THREE.Color();
 
   bodySection(0, a, section);
-  const tip = builder.vertex(xOfU(0, a), section.centerY, 0, head, 1, BODY);
+  const tip = builder.vertex(xOfU(0, a), section.centerY, 0, head, 1, BODY, 0, 0.5);
 
+  // One extra column per ring duplicates the first, so the texture can wrap without a smear.
+  const columns = BODY_SIDES + 1;
   for (let i = 1; i <= BODY_RINGS; i++) {
     const u = ringU(i);
     bodySection(u, a, section);
-    // Dark mask on the head and a thin line along the gill cover.
-    const mask = Math.max(
-      1 - smoothstep(0.1, 0.26, u),
-      0.55 * Math.exp(-(((u - 0.21) / 0.016) ** 2)),
-    );
-    for (let j = 0; j < BODY_SIDES; j++) {
+    const mask = 0.8 * (1 - smoothstep(0.04, 0.34, u));
+    for (let j = 0; j < columns; j++) {
       const phi = (j / BODY_SIDES) * Math.PI * 2;
       const up = Math.cos(phi);
+      const bulge = surfaceBulge(u, phi, a);
       color.copy(flank);
       color.lerp(back, smoothstep(0.15, 0.95, up));
       color.lerp(belly, 0.6 * smoothstep(0.3, 1, -up));
       color.lerp(head, mask);
       builder.vertex(
         xOfU(u, a),
-        section.centerY + section.halfHeight * up * (up > 0 ? BACK_FULLNESS : BELLY_FULLNESS),
-        section.halfWidth * Math.sin(phi),
+        section.centerY +
+          section.halfHeight * up * (up > 0 ? BACK_FULLNESS : BELLY_FULLNESS) * bulge,
+        section.halfWidth * Math.sin(phi) * bulge,
         color,
         1,
         BODY,
+        u,
+        j / BODY_SIDES,
       );
     }
   }
 
-  const ring = (i: number, j: number) => 1 + (i - 1) * BODY_SIDES + (j % BODY_SIDES);
+  const ring = (i: number, j: number) => 1 + (i - 1) * columns + j;
   // Counter-clockwise seen from outside: phi runs from the back (+y) toward the +z flank.
   for (let j = 0; j < BODY_SIDES; j++) builder.triangle(tip, ring(1, j), ring(1, j + 1));
   for (let i = 1; i < BODY_RINGS; i++) {
@@ -184,24 +211,52 @@ export function buildBodyGeometry(a: FishAppearance): THREE.BufferGeometry {
     }
   }
   bodySection(1, a, section);
-  const cap = builder.vertex(xOfU(1, a), section.centerY, 0, flank, 1, BODY);
+  const cap = builder.vertex(xOfU(1, a), section.centerY, 0, flank, 1, BODY, 1, 0.5);
   for (let j = 0; j < BODY_SIDES; j++) {
     builder.triangle(cap, ring(BODY_RINGS, j + 1), ring(BODY_RINGS, j));
   }
-  return builder.build();
+  const geometry = builder.build();
+  weldSeamNormals(geometry, BODY_RINGS, columns);
+  return geometry;
+}
+
+/** The duplicated seam columns got separate normals; average them so no crease shows. */
+function weldSeamNormals(geometry: THREE.BufferGeometry, rings: number, columns: number): void {
+  const normal = geometry.getAttribute('normal') as THREE.BufferAttribute;
+  const n = new THREE.Vector3();
+  for (let i = 1; i <= rings; i++) {
+    const first = 1 + (i - 1) * columns;
+    const last = first + columns - 1;
+    n.set(
+      normal.getX(first) + normal.getX(last),
+      normal.getY(first) + normal.getY(last),
+      normal.getZ(first) + normal.getZ(last),
+    ).normalize();
+    normal.setXYZ(first, n.x, n.y, n.z);
+    normal.setXYZ(last, n.x, n.y, n.z);
+  }
+  normal.needsUpdate = true;
+}
+
+/** Static waves along a fin's rim, uneven so they read as soft folds rather than a pattern. */
+function ruffle(s: number, w: number, rays: number): number {
+  return 0.03 * w ** 3 * Math.sin(s * rays * Math.PI + 0.9 * Math.sin(s * 5.3));
 }
 
 /**
  * Fin colouring: deepens to the edge colour near the rim, with faint ray stripes. `softEnds`
  * fades the first and last rays, so fins that overlap the tail do not draw hard lines across it.
  */
-function finPainter(a: FishAppearance, rays: number, softEnds = false) {
+function finPainter(a: FishAppearance, softEnds = false) {
   const base = new THREE.Color(a.colors.finBase);
   const edge = new THREE.Color(a.colors.finEdge);
+  const dusk = new THREE.Color(a.colors.finBase).lerp(new THREE.Color(0x000000), 0.6);
   return (s: number, w: number, out: THREE.Color): number => {
-    out.copy(base).lerp(edge, smoothstep(0.7, 0.9, w));
-    const stripe = 0.92 + 0.08 * (0.5 + 0.5 * Math.cos(s * rays * Math.PI * 2));
-    out.multiplyScalar(lerp(1, stripe, smoothstep(0.1, 0.4, w)));
+    // Blue darkens before the red rim starts, so the blend never passes through purple.
+    out
+      .copy(base)
+      .lerp(dusk, smoothstep(0.55, 0.75, w))
+      .lerp(edge, smoothstep(0.74, 0.88, w));
     const ends = softEnds ? smoothstep(0, 0.12, s) * (1 - smoothstep(0.75, 1, s)) : 1;
     return lerp(a.finAlphaBase, a.finAlphaEdge, w ** 1.4) * (w > 0.94 ? 0.7 : 1) * ends;
   };
@@ -225,10 +280,11 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
     const outX = -Math.cos(30 * deg);
     const outZ = side * Math.sin(30 * deg);
     builder.sheet(
-      8,
-      5,
+      10,
+      6,
       FinKind.pectoral,
       side,
+      6,
       (s, w, out) => {
         const angle = lerp(40, -40, s) * deg;
         const reach = a.pectoral.length * w * (0.75 + 0.25 * Math.cos(angle * 1.5));
@@ -240,12 +296,12 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
       },
       (_s, w, out) => {
         out.copy(pectoral);
-        return lerp(0.14, 0.03, w);
+        return lerp(0.34, 0.1, w);
       },
     );
   }
 
-  const pelvicPaint = finPainter(a, 2);
+  const pelvicPaint = finPainter(a);
   bodySection(a.pelvic.at, a, section);
   for (const side of [-1, 1]) {
     const x0 = xOfU(a.pelvic.at, a);
@@ -253,9 +309,10 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
     const z0 = side * section.halfWidth * 0.5;
     builder.sheet(
       2,
-      10,
+      12,
       FinKind.pelvic,
       side,
+      2,
       (s, w, out) => {
         const length = a.pelvic.length * w;
         const width = a.pelvic.width * (1 - 0.75 * w);
@@ -271,10 +328,11 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
 
   const anal = a.anal;
   builder.sheet(
-    32,
-    10,
+    48,
+    14,
     FinKind.median,
     0,
+    16,
     (s, w, out) => {
       const u = lerp(anal.from, anal.to, s);
       bodySection(Math.min(u, 1), a, section);
@@ -284,18 +342,19 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
       out.set(
         xOfU(u, a) - Math.sin(angle) * length,
         baseY - Math.cos(angle) * length,
-        0.012 * w * w * Math.sin(Math.PI * s),
+        0.012 * w * w * Math.sin(Math.PI * s) + ruffle(s, w, 16),
       );
     },
-    finPainter(a, 16, true),
+    finPainter(a, true),
   );
 
   const dorsal = a.dorsal;
   builder.sheet(
-    24,
-    10,
+    36,
+    12,
     FinKind.median,
     0,
+    12,
     (s, w, out) => {
       const u = lerp(dorsal.from, dorsal.to, s);
       bodySection(Math.min(u, 1), a, section);
@@ -307,22 +366,24 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
       out.set(
         xOfU(u, a) - Math.sin(angle) * length,
         baseY + Math.cos(angle) * length,
-        -0.01 * w * w * Math.sin(Math.PI * s),
+        -0.01 * w * w * Math.sin(Math.PI * s) + ruffle(s, w, 12),
       );
     },
-    finPainter(a, 12, true),
+    finPainter(a, true),
   );
 
   const caudal = a.caudal;
   bodySection(1, a, section);
-  const peduncleX = xOfU(1, a) + 0.02;
+  // The fin's base wraps the end of the peduncle, so body and tail blend instead of butting.
+  const peduncleX = xOfU(0.97, a);
   const peduncleY = section.centerY;
-  const peduncleHalf = section.halfHeight * 0.9;
+  const peduncleHalf = section.halfHeight * 1.05;
   builder.sheet(
-    44,
-    12,
+    56,
+    16,
     FinKind.median,
     0,
+    22,
     (s, w, out) => {
       const angle = lerp(caudal.spreadUp, -caudal.spreadDown, s) * deg;
       // Scalloped rim where the rays end.
@@ -333,10 +394,10 @@ export function buildFinGeometry(a: FishAppearance): THREE.BufferGeometry {
       out.set(
         lerp(peduncleX, edgeX, w),
         lerp(baseY, edgeY, w),
-        0.015 * w * w * Math.sin(Math.PI * s),
+        0.015 * w * w * Math.sin(Math.PI * s) + ruffle(s, w, 22),
       );
     },
-    finPainter(a, 22),
+    finPainter(a),
   );
 
   return builder.build();
@@ -364,8 +425,10 @@ export function buildEyeGeometry(a: FishAppearance): THREE.BufferGeometry {
   const color = new THREE.Color();
   for (const side of [-1, 1]) {
     const cx = xOfU(a.eye.at, a);
-    const cy = section.centerY + section.halfHeight * 0.28;
-    const cz = side * (section.halfWidth - r * 0.45);
+    // Seated in the socket bulge (see surfaceBulge), slightly proud of the surface.
+    const socket = surfaceBulge(a.eye.at, EYE_PHI, a);
+    const cy = section.centerY + section.halfHeight * Math.cos(EYE_PHI) * BACK_FULLNESS * socket;
+    const cz = side * (section.halfWidth * Math.sin(EYE_PHI) * socket - r * 0.4);
     const first = builder.vertexCount;
     // Rings around the outward axis (side * z): 0 = pupil centre, EYE_RINGS = facing inward.
     for (let i = 0; i <= EYE_RINGS; i++) {

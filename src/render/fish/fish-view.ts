@@ -5,10 +5,12 @@ import { hermite, lerpAngle } from '../interpolate';
 import { DEFAULT_FISH_APPEARANCE, type FishAppearance } from './appearance';
 import { applyFishDeform, createFishUniforms } from './deform';
 import { buildBodyGeometry, buildEyeGeometry, buildFinGeometry } from './geometry';
+import { computeSpine, type SpineParams } from './spine';
+import { createBodyTextures, createFinTexture, type Pixels } from './textures';
 
-/** Spine curvature (1/BL) per rad/s of turn rate, and its ceiling. */
-const BEND_GAIN = 0.35;
-const BEND_MAX = 0.8;
+/** Fin rims trail the body by this much time (s) and tail-wave phase (rad). */
+const FIN_LAG_SEC = 0.12;
+const FIN_PHASE_LAG = 1.2;
 /** Bank into turns: roll (rad) per rad/s of turn rate per BL/s, and its ceiling. */
 const BANK_GAIN = 0.12;
 const BANK_MAX = 0.3;
@@ -23,31 +25,86 @@ export interface FishView {
   dispose(): void;
 }
 
+function toTexture(
+  pixels: Pixels,
+  isColor: boolean,
+  wrapS: THREE.Wrapping,
+  wrapT: THREE.Wrapping,
+): THREE.DataTexture {
+  const texture = new THREE.DataTexture(pixels.data, pixels.width, pixels.height);
+  texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.wrapS = wrapS;
+  texture.wrapT = wrapT;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARANCE): FishView {
   const uniforms = createFishUniforms();
 
+  const bodyTextures = createBodyTextures();
+  const bodyColor = toTexture(
+    bodyTextures.color,
+    true,
+    THREE.ClampToEdgeWrapping,
+    THREE.RepeatWrapping,
+  );
+  const bodySurface = toTexture(
+    bodyTextures.surface,
+    false,
+    THREE.ClampToEdgeWrapping,
+    THREE.RepeatWrapping,
+  );
+  const bodyNormal = toTexture(
+    bodyTextures.normal,
+    false,
+    THREE.ClampToEdgeWrapping,
+    THREE.RepeatWrapping,
+  );
+  const finTexture = toTexture(
+    createFinTexture(),
+    true,
+    THREE.RepeatWrapping,
+    THREE.ClampToEdgeWrapping,
+  );
+  const textures = [bodyColor, bodySurface, bodyNormal, finTexture];
+
+  // Gloss, metal and iridescence come per scale from the surface map instead of being uniform,
+  // which is what made the first version look like plastic.
   const bodyMaterial = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
-    metalness: 0.6,
-    roughness: 0.42,
-    iridescence: 0.7,
-    iridescenceIOR: 1.5,
-    iridescenceThicknessRange: [250, 450],
-    envMapIntensity: 1.2,
-    clearcoat: 0.2,
-    clearcoatRoughness: 0.35,
+    map: bodyColor,
+    normalMap: bodyNormal,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 1,
+    roughnessMap: bodySurface,
+    metalness: 1,
+    metalnessMap: bodySurface,
+    iridescence: 1,
+    iridescenceMap: bodySurface,
+    iridescenceIOR: 1.6,
+    iridescenceThicknessRange: [250, 600],
+    clearcoat: 0.15,
+    clearcoatRoughness: 0.4,
   });
+  // Thin membrane: no metal, soft sheen at grazing angles, rays and see-through gaps from the map.
   const finMaterial = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
+    map: finTexture,
     transparent: true,
     side: THREE.DoubleSide,
     // Fins overlap each other; without depth writes overlapping fins blend instead of cutting.
     depthWrite: false,
-    metalness: 0.05,
-    roughness: 0.5,
-    iridescence: 0.6,
-    iridescenceIOR: 1.4,
-    iridescenceThicknessRange: [200, 600],
+    metalness: 0,
+    roughness: 0.55,
+    iridescence: 0.3,
+    iridescenceIOR: 1.3,
+    sheen: 0.5,
+    sheenColor: new THREE.Color(0xff6a80),
+    sheenRoughness: 0.6,
   });
   const eyeMaterial = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
@@ -67,6 +124,18 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
   group.add(body, eyes, fins);
   // Body-relative yaw, then pitch, then roll about the body axis.
   group.rotation.order = 'YZX';
+
+  const spine: SpineParams = {
+    yawHistory: [],
+    alpha: 0,
+    dtSec: 0.1,
+    speed: 0,
+    tailPhase: 0,
+    tailAmplitude: 0,
+    extraLagSec: 0,
+    phaseLag: 0,
+    pivot: appearance.pivot,
+  };
 
   return {
     group,
@@ -92,17 +161,28 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
       group.rotation.set(roll, lerpAngle(k0.yaw, k.yaw, a), lerp(k0.pitch, k.pitch, a));
       group.scale.setScalar(bl);
 
+      spine.yawHistory = world.fish.yawHistory;
+      spine.alpha = a;
+      spine.dtSec = dt;
+      spine.speed = speed;
+      spine.tailPhase = lerp(pose0.tailPhase, pose.tailPhase, a) % TAU;
+      spine.tailAmplitude = lerp(pose0.tailAmplitude, pose.tailAmplitude, a);
+      spine.extraLagSec = 0;
+      spine.phaseLag = 0;
+      computeSpine(uniforms.uSpine.value, spine);
+      spine.extraLagSec = FIN_LAG_SEC;
+      spine.phaseLag = FIN_PHASE_LAG;
+      computeSpine(uniforms.uSpineFin.value, spine);
+
       // Phases are unwrapped in the sim; wrap here so float32 sin() keeps its precision.
-      uniforms.uTailPhase.value = lerp(pose0.tailPhase, pose.tailPhase, a) % TAU;
-      uniforms.uTailAmp.value = lerp(pose0.tailAmplitude, pose.tailAmplitude, a);
       uniforms.uFinPhase.value = lerp(pose0.finPhase, pose.finPhase, a) % TAU;
       uniforms.uFinFlutter.value = lerp(pose0.finFlutter, pose.finFlutter, a);
-      uniforms.uBend.value = clamp(BEND_GAIN * yawRate, -BEND_MAX, BEND_MAX);
       uniforms.uFold.value = smoothstep(1.2, 3.2, speed);
     },
     dispose() {
       for (const mesh of [body, eyes, fins]) mesh.geometry.dispose();
       for (const material of [bodyMaterial, finMaterial, eyeMaterial]) material.dispose();
+      for (const texture of textures) texture.dispose();
     },
   };
 }

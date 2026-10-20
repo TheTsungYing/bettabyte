@@ -17,7 +17,7 @@ const SAND_SEED = 0x5a4d;
 /** Sand floor sits this far below the bottom of the swimming space (sim units). */
 const SAND_DROP = 0.05;
 const SAND_WIDTH = 10;
-const SAND_FRONT = 2.5;
+const SAND_FRONT = 6;
 const SAND_BACK = -1.3;
 /** Substrate banks up toward the back, as aquascapes usually do. */
 const SAND_RISE = 0.08;

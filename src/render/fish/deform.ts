@@ -2,15 +2,14 @@ import type * as THREE from 'three';
 import { replaceOnce } from '../shader';
 import type { FishAppearance } from './appearance';
 import { pectoralHinge } from './geometry';
+import { createSpineBuffer, SPINE_JOINTS } from './spine';
 
 /** Shared by every fish material; the renderer writes them once per frame. */
 export interface FishUniforms {
-  /** Tail-beat phase, radians in [0, 2PI). */
-  uTailPhase: { value: number };
-  /** Body wave amplitude, 0-1. */
-  uTailAmp: { value: number };
-  /** Spine curvature from turning (1/BL); positive bends toward -z, the fish's left. */
-  uBend: { value: number };
+  /** Body joints, see `computeSpine`. */
+  uSpine: { value: Float32Array };
+  /** The same joints a moment later in time: where the rims of the fins are. */
+  uSpineFin: { value: Float32Array };
   uFinPhase: { value: number };
   uFinFlutter: { value: number };
   /** 0-1: how far the long fins are swept back by speed. */
@@ -19,21 +18,14 @@ export interface FishUniforms {
 
 export function createFishUniforms(): FishUniforms {
   return {
-    uTailPhase: { value: 0 },
-    uTailAmp: { value: 0 },
-    uBend: { value: 0 },
+    uSpine: { value: createSpineBuffer() },
+    uSpineFin: { value: createSpineBuffer() },
     uFinPhase: { value: 0 },
     uFinFlutter: { value: 0 },
     uFold: { value: 0 },
   };
 }
 
-/** Body wave shape: envelope a0 + a2 * u^2 (BL), 0.8 wavelengths per body length. */
-const WAVE_A0 = 0.015;
-const WAVE_A2 = 0.105;
-const WAVE_K = 2 * Math.PI * 0.8;
-/** Phase delay (rad) at a fin's rim: fins follow the body a little late. */
-const FIN_LAG = 1.3;
 const FOLD_Y = 0.35;
 const FOLD_X = 0.12;
 /** Pectoral flutter swing (rad) at full flutter. */
@@ -45,10 +37,7 @@ function declarations(appearance: FishAppearance): string {
   const hinge = pectoralHinge(appearance);
   return /* glsl */ `
 #define FISH_PIVOT ${glslFloat(appearance.pivot)}
-#define FISH_WAVE_A0 ${glslFloat(WAVE_A0)}
-#define FISH_WAVE_A2 ${glslFloat(WAVE_A2)}
-#define FISH_WAVE_K ${glslFloat(WAVE_K)}
-#define FISH_FIN_LAG ${glslFloat(FIN_LAG)}
+#define FISH_JOINTS ${SPINE_JOINTS}
 #define FISH_FOLD_Y ${glslFloat(FOLD_Y)}
 #define FISH_FOLD_X ${glslFloat(FOLD_X)}
 #define FISH_PEC_X ${glslFloat(hinge.x)}
@@ -56,29 +45,31 @@ function declarations(appearance: FishAppearance): string {
 #define FISH_PEC_Z ${glslFloat(hinge.z)}
 #define FISH_PEC_SWING ${glslFloat(PEC_SWING)}
 
-uniform float uTailPhase;
-uniform float uTailAmp;
-uniform float uBend;
+uniform vec4 uSpine[ FISH_JOINTS + 1 ];
+uniform vec4 uSpineFin[ FISH_JOINTS + 1 ];
 uniform float uFinPhase;
 uniform float uFinFlutter;
 uniform float uFold;
 attribute vec3 aFin;
 
-// Sideways offset of the spine (x) and its slope dz/dx (y) at body coordinate u.
-vec2 fishSpine( float u, float phase ) {
-  float uc = clamp( u, 0.0, 1.0 );
-  float env = FISH_WAVE_A0 + FISH_WAVE_A2 * uc * uc;
-  float dEnv = 2.0 * FISH_WAVE_A2 * uc;
-  float arg = phase - FISH_WAVE_K * uc;
-  float s = sin( arg );
-  float c = cos( arg );
-  float x = FISH_PIVOT - uc;
-  // Travelling wave plus a C-shaped bend around the pivot while turning.
-  float z = uTailAmp * env * s - 0.5 * uBend * x * x;
-  float slope = -uTailAmp * ( dEnv * s - FISH_WAVE_K * env * c ) - uBend * x;
-  // Past the peduncle the caudal fin carries on along the spine's tangent.
-  z -= slope * max( u - 1.0, 0.0 );
-  return vec2( z, slope );
+// Point (model x, z) and heading of the spine at body coordinate u; finMix blends toward the
+// delayed fin spine. Past either end the spine carries straight on along its last heading.
+void fishSpineAt( float u, float finMix, out vec2 point, out float angle ) {
+  float x = clamp( u, 0.0, 1.0 ) * float( FISH_JOINTS );
+  int i = int( min( floor( x ), float( FISH_JOINTS - 1 ) ) );
+  float t = x - float( i );
+  vec4 a = mix( uSpine[ i ], uSpineFin[ i ], finMix );
+  vec4 b = mix( uSpine[ i + 1 ], uSpineFin[ i + 1 ], finMix );
+  float seg = 1.0 / float( FISH_JOINTS );
+  vec2 ta = vec2( -cos( a.z ), sin( a.z ) ) * seg;
+  vec2 tb = vec2( -cos( b.z ), sin( b.z ) ) * seg;
+  float t2 = t * t;
+  float t3 = t2 * t;
+  point = ( 2.0 * t3 - 3.0 * t2 + 1.0 ) * a.xy + ( t3 - 2.0 * t2 + t ) * ta
+    + ( -2.0 * t3 + 3.0 * t2 ) * b.xy + ( t3 - t2 ) * tb;
+  angle = mix( a.z, b.z, t );
+  float beyond = max( u - 1.0, 0.0 ) + min( u, 0.0 );
+  point += vec2( -cos( angle ), sin( angle ) ) * beyond;
 }
 
 // aFin = ( distance from the fin base 0-1, part kind, side -1/+1 ).
@@ -100,13 +91,14 @@ void fishDeform( inout vec3 p, inout vec3 n ) {
     p.y *= 1.0 - FISH_FOLD_Y * fold;
     p.x -= FISH_FOLD_X * fold;
   }
-  float lag = kind > 0.5 ? FISH_FIN_LAG * w : 0.0;
-  vec2 spine = fishSpine( FISH_PIVOT - p.x, uTailPhase - lag );
-  float angle = atan( spine.y );
-  float ca = cos( angle );
-  float sa = sin( angle );
-  p = vec3( p.x - p.z * sa, p.y, spine.x + p.z * ca );
-  n = vec3( ca * n.x - sa * n.z, n.y, sa * n.x + ca * n.z );
+  vec2 spine;
+  float angle;
+  fishSpineAt( FISH_PIVOT - p.x, kind > 0.5 ? w : 0.0, spine, angle );
+  float c = cos( angle );
+  float s = sin( angle );
+  // Rotate the cross-section with the spine (a yaw about +y), so the body never stretches.
+  p = vec3( spine.x + p.z * s, p.y, spine.y + p.z * c );
+  n = vec3( c * n.x + s * n.z, n.y, -s * n.x + c * n.z );
 }
 `;
 }
