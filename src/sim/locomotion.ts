@@ -34,6 +34,8 @@ export interface LocomotionCommand {
   thrust: number;
   /** Turn-rate ceiling for this tick (rad/s); depends on the gait. */
   maxTurnRate: number;
+  /** Angular acceleration limit for this tick (rad/s^2). */
+  turnAccel: number;
   /** Extra drag (per second) from flared pectoral fins; how a hovering fish holds station. */
   brake: number;
 }
@@ -101,7 +103,7 @@ export function stepLocomotion(
     k.yawRate,
     wrapAngle(command.desiredYaw - k.yaw),
     command.maxTurnRate,
-    tuning.turnAccel,
+    command.turnAccel,
     dtSec,
   );
   k.yaw = wrapAngle(k.yaw + k.yawRate * dtSec);

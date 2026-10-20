@@ -36,13 +36,49 @@ export interface SpineParams {
 
 const angles = new Float64Array(SPINE_JOINTS + 1);
 
-/** Unwrapped yaw `ticksAgo` ticks before the latest one, interpolated and clamped to the history. */
-function yawAt(history: readonly number[], ticksAgo: number): number {
+function sample(history: readonly number[], i: number): number {
+  const last = history.length - 1;
+  // One tick into the future is extrapolated so the newest interval has a neighbour too.
+  if (i < 0) return 2 * (history[0] ?? 0) - (history[1] ?? 0);
+  return history[Math.min(i, last)] ?? 0;
+}
+
+/**
+ * Unwrapped yaw `ticksAgo` ticks before the latest one, on a Catmull-Rom curve through the
+ * history. Linear interpolation made the turn rate jump every sim tick, which showed as a
+ * stutter in fast turns.
+ */
+export function yawAt(history: readonly number[], ticksAgo: number): number {
   const last = history.length - 1;
   const x = clamp(ticksAgo, 0, last);
   const i = Math.min(Math.floor(x), last - 1);
   const t = x - i;
-  return (history[i] ?? 0) * (1 - t) + (history[i + 1] ?? 0) * t;
+  const p0 = sample(history, i - 1);
+  const p1 = sample(history, i);
+  const p2 = sample(history, i + 1);
+  const p3 = sample(history, i + 2);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+  );
+}
+
+/** Smoothed yaw and turn rate (rad/s, positive = left) at render time. */
+export function headingAt(
+  history: readonly number[],
+  alpha: number,
+  dtSec: number,
+  out: { yaw: number; rate: number },
+): void {
+  const now = 1 - clamp(alpha, 0, 1);
+  out.yaw = yawAt(history, now);
+  const step = 0.25;
+  out.rate = (out.yaw - yawAt(history, now + step)) / (step * (dtSec > 0 ? dtSec : 0.1));
 }
 
 /**

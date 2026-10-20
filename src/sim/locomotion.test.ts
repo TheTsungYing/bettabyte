@@ -19,6 +19,7 @@ function command(overrides: Partial<LocomotionCommand> = {}): LocomotionCommand 
     desiredPitch: 0,
     thrust: 0,
     maxTurnRate: T.turnRateCruise,
+    turnAccel: T.turnAccel,
     brake: 0,
     ...overrides,
   };

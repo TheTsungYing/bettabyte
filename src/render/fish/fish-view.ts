@@ -1,19 +1,19 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep, TAU } from '../../sim/math';
 import type { WorldView } from '../../sim/world';
-import { hermite, lerpAngle } from '../interpolate';
+import { hermite } from '../interpolate';
 import { DEFAULT_FISH_APPEARANCE, type FishAppearance } from './appearance';
 import { applyFishDeform, createFishUniforms } from './deform';
 import { buildBodyGeometry, buildEyeGeometry, buildFinGeometry } from './geometry';
-import { computeSpine, type SpineParams } from './spine';
+import { computeSpine, headingAt, type SpineParams } from './spine';
 import { createBodyTextures, createFinTexture, type Pixels } from './textures';
 
 /** Fin rims trail the body by this much time (s) and tail-wave phase (rad). */
 const FIN_LAG_SEC = 0.12;
 const FIN_PHASE_LAG = 1.2;
 /** Bank into turns: roll (rad) per rad/s of turn rate per BL/s, and its ceiling. */
-const BANK_GAIN = 0.12;
-const BANK_MAX = 0.3;
+const BANK_GAIN = 0.08;
+const BANK_MAX = 0.25;
 /** Gentle bob (BL, Hz) that fades in as the fish slows to a hover. */
 const BOB_AMPLITUDE = 0.02;
 const BOB_HZ = 0.35;
@@ -125,6 +125,7 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
   // Body-relative yaw, then pitch, then roll about the body axis.
   group.rotation.order = 'YZX';
 
+  const heading = { yaw: 0, rate: 0 };
   const spine: SpineParams = {
     yawHistory: [],
     alpha: 0,
@@ -148,7 +149,7 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
       const v0 = Math.hypot(k0.velocity.x, k0.velocity.y, k0.velocity.z);
       const v1 = Math.hypot(k.velocity.x, k.velocity.y, k.velocity.z);
       const speed = lerp(v0, v1, a) / bl;
-      const yawRate = lerp(k0.yawRate, k.yawRate, a);
+      headingAt(world.fish.yawHistory, a, dt, heading);
       const bob =
         BOB_AMPLITUDE * bl * (1 - smoothstep(0.1, 0.6, speed)) * Math.sin(TAU * BOB_HZ * timeSec);
 
@@ -157,8 +158,10 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
         hermite(k0.position.y, k0.velocity.y, k.position.y, k.velocity.y, dt, a) + bob,
         hermite(k0.position.z, k0.velocity.z, k.position.z, k.velocity.z, dt, a),
       );
-      const roll = -clamp(BANK_GAIN * yawRate * Math.min(speed + 0.3, 3), -BANK_MAX, BANK_MAX);
-      group.rotation.set(roll, lerpAngle(k0.yaw, k.yaw, a), lerp(k0.pitch, k.pitch, a));
+      const bank = BANK_GAIN * heading.rate * Math.min(speed + 0.3, 3);
+      const roll = -clamp(bank, -BANK_MAX, BANK_MAX);
+      // Yaw comes from the same smooth curve the spine uses, so head and body agree.
+      group.rotation.set(roll, heading.yaw, lerp(k0.pitch, k.pitch, a));
       group.scale.setScalar(bl);
 
       spine.yawHistory = world.fish.yawHistory;

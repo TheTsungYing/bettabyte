@@ -73,6 +73,7 @@ export function createFish(ctx: IntentContext): Fish {
 const intentOut: IntentOutput = {
   desiredYaw: 0,
   desiredPitch: 0,
+  vigor: 1,
   request: { speed: 0, burst: false },
 };
 const command: LocomotionCommand = {
@@ -80,6 +81,7 @@ const command: LocomotionCommand = {
   desiredPitch: 0,
   thrust: 0,
   maxTurnRate: 0,
+  turnAccel: 0,
   brake: 0,
 };
 
@@ -113,7 +115,8 @@ export function stepFish(fish: Fish, ctx: IntentContext, dtSec: number): void {
   command.desiredYaw = intentOut.desiredYaw;
   command.desiredPitch = intentOut.desiredPitch;
   command.thrust = fish.gait.thrust;
-  command.maxTurnRate = turnRateFor(fish.gait.name, tuning);
+  command.maxTurnRate = turnRateFor(fish.gait.name, tuning) * intentOut.vigor;
+  command.turnAccel = tuning.turnAccel * intentOut.vigor;
   command.brake = fish.gait.name === 'hover' ? tuning.hoverBrake : 0;
   stepLocomotion(fish.body, command, tuning, ctx.bounds, dtSec);
   recordYaw(fish);

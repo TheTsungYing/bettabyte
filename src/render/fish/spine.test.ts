@@ -5,6 +5,7 @@ import {
   SPINE_JOINTS,
   SPINE_STRIDE,
   type SpineParams,
+  yawAt,
 } from './spine';
 
 const PIVOT = 0.4;
@@ -92,5 +93,15 @@ describe('computeSpine', () => {
       params({ yawHistory: turningLeft, extraLagSec: 0.12 }),
     );
     expect(joint(fin, SPINE_JOINTS).angle).toBeLessThan(joint(body, SPINE_JOINTS).angle);
+  });
+});
+
+describe('yawAt', () => {
+  it('passes through the recorded ticks and changes smoothly between them', () => {
+    const history = [0.9, 0.5, 0.2, 0, -0.1, -0.1, -0.1, -0.1];
+    for (let i = 0; i < 4; i++) expect(yawAt(history, i)).toBeCloseTo(history[i] ?? 0);
+    // The turn rate (slope) is continuous across a tick, unlike linear interpolation.
+    const slope = (x: number) => (yawAt(history, x) - yawAt(history, x + 1e-4)) / 1e-4;
+    expect(slope(1 - 1e-3)).toBeCloseTo(slope(1 + 1e-3), 1);
   });
 });

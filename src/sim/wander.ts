@@ -1,7 +1,7 @@
 import type { NoiseFunction2D } from 'simplex-noise';
 import type { GaitRequest, GaitState } from './gait';
 import { forwardOf, halfExtent, type Kinematics, speedOf, type TankBounds } from './locomotion';
-import { clamp, TAU, wrapAngle } from './math';
+import { clamp, smoothstep, TAU, wrapAngle } from './math';
 import type { Rng } from './rng';
 import { arriveSpeed, avoidWalls, headingOf, wallMarginFor } from './steering';
 import type { FishTuning } from './tuning';
@@ -44,6 +44,11 @@ export interface IntentState {
   /** Heading to hold while hovering or looking. */
   yaw: number;
   pitch: number;
+  /**
+   * How briskly this intent turns (0-1), scaling turn rate and angular acceleration. Picked per
+   * intent so no two turns look stamped from the same template.
+   */
+  vigor: number;
   /** dash: the burst has been requested. */
   launched: boolean;
   /** Finished; a new intent is picked on the next tick. */
@@ -61,6 +66,7 @@ export interface IntentContext {
 export interface IntentOutput {
   desiredYaw: number;
   desiredPitch: number;
+  vigor: number;
   request: GaitRequest;
 }
 
@@ -94,6 +100,7 @@ export function createIntent(position: Readonly<Vec3>, yaw: number): IntentState
     speed: 0,
     yaw,
     pitch: 0,
+    vigor: 1,
     launched: false,
     done: false,
   };
@@ -174,6 +181,7 @@ export function chooseIntent(
   intent.kind = kind;
   intent.elapsed = 0;
   intent.launched = false;
+  intent.vigor = kind === 'dash' ? 1 : 0.5 + rng() * 0.5;
   intent.done = false;
   intent.yaw = body.yaw;
   intent.pitch = 0;
@@ -340,6 +348,10 @@ export function stepIntent(
   }
 
   out.desiredYaw = heading.yaw;
-  out.desiredPitch = heading.pitch;
+  // Turn first, then climb or dive: fish rarely change depth in the middle of a big turn, and
+  // doing both at once made every turn start with the same nose-up move.
+  const turning = Math.abs(wrapAngle(heading.yaw - body.yaw));
+  out.desiredPitch = heading.pitch * (1 - smoothstep(0.3, 1.2, turning));
+  out.vigor = intent.vigor;
   out.request.speed = wantSpeed;
 }
