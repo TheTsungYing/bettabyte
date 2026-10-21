@@ -47,6 +47,41 @@ describe('applyLivelyProperty', () => {
   });
 });
 
+describe('habits settings', () => {
+  it('reads the click switch, the day-night mode and the light timer hours', () => {
+    const settings = fresh();
+    expect(applyLivelyProperty(settings, 'clickInteraction', false)).toBe('clickInteraction');
+    expect(settings.clickInteraction).toBe(false);
+    expect(applyLivelyProperty(settings, 'dayNight', 1)).toBe('dayNight');
+    expect(settings.dayNight).toBe('sun');
+    expect(applyLivelyProperty(settings, 'dayNight', 2)).toBeNull();
+    expect(applyLivelyProperty(settings, 'lightsOn', 7)).toBe('lightsOnHour');
+    expect(applyLivelyProperty(settings, 'lightsOff', 23)).toBe('lightsOffHour');
+    expect(settings.lightsOnHour).toBe(7);
+    expect(settings.lightsOffHour).toBe(23);
+    expect(applyLivelyProperty(settings, 'lightsOff', 24)).toBeNull();
+    expect(applyLivelyProperty(settings, 'lightsOn', 6.5)).toBeNull();
+  });
+
+  it('turns a Feed button press into a feed, not a setting', () => {
+    const host: LivelyHost = {};
+    const changes: SettingName[] = [];
+    let fed = 0;
+    installLivelyBridge(
+      fresh(),
+      {
+        onSettingChanged: (name) => changes.push(name),
+        onPlaybackChanged: () => {},
+        onFeed: () => fed++,
+      },
+      host,
+    );
+    host.livelyPropertyListener?.('feed', true);
+    expect(fed).toBe(1);
+    expect(changes).toEqual([]);
+  });
+});
+
 describe('parsePlaybackState', () => {
   it('parses the Lively JSON payload', () => {
     expect(parsePlaybackState('{"IsPaused": true}')).toBe(true);

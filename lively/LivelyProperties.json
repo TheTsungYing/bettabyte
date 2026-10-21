@@ -1,4 +1,87 @@
 {
+  "feed": {
+    "type": "button",
+    "value": "Feed",
+    "text": "Feed the fish",
+    "help": "Drops a pinch of pellets near the fish."
+  },
+  "clickInteraction": {
+    "type": "checkbox",
+    "value": true,
+    "text": "Click to feed / tap the glass",
+    "help": "Click the strip of air above the water to feed; click the water to tap the glass. Double-clicks and drags are ignored."
+  },
+  "dayNight": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Day and night",
+    "help": "Light timer: on and off at the hours below. Follow the sun: sunrise and sunset in Taiwan.",
+    "items": ["Light timer", "Follow the sun (Taiwan)"]
+  },
+  "lightsOn": {
+    "type": "dropdown",
+    "value": 8,
+    "text": "Lights on",
+    "help": "Light timer only. The light brightens over the hour around this time.",
+    "items": [
+      "00:00",
+      "01:00",
+      "02:00",
+      "03:00",
+      "04:00",
+      "05:00",
+      "06:00",
+      "07:00",
+      "08:00",
+      "09:00",
+      "10:00",
+      "11:00",
+      "12:00",
+      "13:00",
+      "14:00",
+      "15:00",
+      "16:00",
+      "17:00",
+      "18:00",
+      "19:00",
+      "20:00",
+      "21:00",
+      "22:00",
+      "23:00"
+    ]
+  },
+  "lightsOff": {
+    "type": "dropdown",
+    "value": 22,
+    "text": "Lights off",
+    "help": "Light timer only. The fish falls asleep soon after the light dims.",
+    "items": [
+      "00:00",
+      "01:00",
+      "02:00",
+      "03:00",
+      "04:00",
+      "05:00",
+      "06:00",
+      "07:00",
+      "08:00",
+      "09:00",
+      "10:00",
+      "11:00",
+      "12:00",
+      "13:00",
+      "14:00",
+      "15:00",
+      "16:00",
+      "17:00",
+      "18:00",
+      "19:00",
+      "20:00",
+      "21:00",
+      "22:00",
+      "23:00"
+    ]
+  },
   "fpsCap": {
     "type": "dropdown",
     "value": 1,
