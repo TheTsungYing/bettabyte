@@ -6,6 +6,7 @@ import { createDecorView, type DecorView } from './decor';
 import { createEffects, type Effects } from './effects';
 import { createFishView } from './fish/fish-view';
 import { createLighting, lightingFor } from './lighting';
+import { createNestView, type NestView } from './nest';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
 import { createTank, type Tank } from './tank';
 
@@ -100,6 +101,7 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   let tankBounds: TankBounds | null = null;
   let decor: DecorView | null = null;
   let effects: Effects | null = null;
+  let nest: NestView | null = null;
   const lighting = createLighting();
 
   function ensureTank(bounds: TankBounds): void {
@@ -114,7 +116,8 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     if (decor) return;
     decor = createDecorView(world.decor, world.bounds);
     effects = createEffects(current);
-    scene.add(decor.group, effects.group);
+    nest = createNestView(world.nest, world.decor, world.tuning.bodyLength);
+    scene.add(decor.group, effects.group, nest.mesh);
   }
 
   /**
@@ -160,6 +163,7 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
         tank.updateSurface(timeSec);
       }
       effects?.update(world, timeSec);
+      nest?.update(world.nest);
       fish.update(world, alpha, timeSec);
       tank?.placeShadow(fish.group.position, fish.group.rotation.y, world.tuning.bodyLength);
       markers.update(world, fish.group, timeSec);
@@ -196,6 +200,7 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
       tank?.dispose();
       decor?.dispose();
       effects?.dispose();
+      nest?.dispose();
       markers.dispose();
       renderer.dispose();
     },

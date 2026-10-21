@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { WorldView } from '../sim/world';
+import { cellCentre, noveltyOf, PLACE_CELLS, PLACE_COLUMNS, PLACE_ROWS } from '../sim/memory';
+import type { TankBounds, WorldView } from '../sim/world';
 
 /**
  * Debug-only overlays in the tank: the field of view with its blind spot, the lateral line's
@@ -25,6 +26,11 @@ const COLOR_FELT = 0xffc94d;
 const COLOR_NONE = 0x8a94a6;
 const COLOR_MEMORY = 0xff8ad8;
 const COLOR_TARGET = 0xffd23f;
+/** Place memory (warm) and corners the fish has not seen lately (cool), on the front glass. */
+const COLOR_GOOD_PLACE = new THREE.Color(0xff9a3c);
+const COLOR_NEW_PLACE = new THREE.Color(0x3c8cff);
+const cellColor = new THREE.Color();
+const cellDummy = new THREE.Object3D();
 
 function lineMaterial(color: number, opacity = 0.8): THREE.LineBasicMaterial {
   return new THREE.LineBasicMaterial({
@@ -100,7 +106,35 @@ export function createDebugMarkers(): DebugMarkers {
   });
   const target = new THREE.Mesh(new THREE.OctahedronGeometry(1), targetMaterial);
 
-  group.add(senses, pointer, memory, target);
+  const placeMaterial = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0.3,
+    blending: THREE.AdditiveBlending,
+    depthTest: false,
+    depthWrite: false,
+    fog: false,
+  });
+  const places = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), placeMaterial, PLACE_CELLS);
+  places.frustumCulled = false;
+  let placesFor: TankBounds | null = null;
+
+  /** Lays the cells out on the front glass, once per tank. */
+  function layoutPlaces(bounds: TankBounds): void {
+    if (placesFor === bounds) return;
+    placesFor = bounds;
+    const w = ((2 * bounds.halfWidth) / PLACE_COLUMNS) * 0.94;
+    const h = ((2 * bounds.halfHeight) / PLACE_ROWS) * 0.94;
+    for (let cell = 0; cell < PLACE_CELLS; cell++) {
+      const c = cellCentre(cell, bounds);
+      cellDummy.position.set(c.x, c.y, bounds.halfDepth - 0.01);
+      cellDummy.scale.set(w, h, 1);
+      cellDummy.updateMatrix();
+      places.setMatrixAt(cell, cellDummy.matrix);
+    }
+    places.instanceMatrix.needsUpdate = true;
+  }
+
+  group.add(senses, pointer, memory, target, places);
 
   function rebuild(fieldOfView: number, range: number, bl: number): void {
     if (fieldOfView !== fov) {
@@ -153,11 +187,27 @@ export function createDebugMarkers(): DebugMarkers {
       target.position.set(behavior.target.x, behavior.target.y, behavior.target.z);
       target.scale.setScalar(0.1 * bl);
       target.rotation.y = timeSec;
+
+      layoutPlaces(world.bounds);
+      const learned = world.fish.memory;
+      for (let cell = 0; cell < PLACE_CELLS; cell++) {
+        const good = Math.min((learned.place[cell] ?? 0) / 2, 1);
+        const fresh = 0.5 * noveltyOf(learned, cell);
+        cellColor.setRGB(
+          COLOR_GOOD_PLACE.r * good + COLOR_NEW_PLACE.r * fresh,
+          COLOR_GOOD_PLACE.g * good + COLOR_NEW_PLACE.g * fresh,
+          COLOR_GOOD_PLACE.b * good + COLOR_NEW_PLACE.b * fresh,
+        );
+        places.setColorAt(cell, cellColor);
+      }
+      if (places.instanceColor) places.instanceColor.needsUpdate = true;
     },
     dispose() {
       for (const line of [view, blind, lateral, pointer]) line.geometry.dispose();
       memory.geometry.dispose();
       target.geometry.dispose();
+      places.geometry.dispose();
+      places.dispose();
       for (const material of [
         viewMaterial,
         blindMaterial,
@@ -165,6 +215,7 @@ export function createDebugMarkers(): DebugMarkers {
         pointerMaterial,
         memoryMaterial,
         targetMaterial,
+        placeMaterial,
       ]) {
         material.dispose();
       }
