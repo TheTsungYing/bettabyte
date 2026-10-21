@@ -18,7 +18,7 @@
   - 不要假設 localStorage 會保留。所有讀寫經過 `src/platform/storage.ts`，讀不到時要能正常運作。
   - 長期保存靠主人開啟磁碟暫存（[ADR 0006](../adr/0006-long-term-memory.md)）；自訂面板最上面的說明和 README 會提醒主人。天性不存，由 origin 推導。
   - 更新已安裝的桌布時，覆蓋同一個資料夾，不要重新匯入 zip，否則就是一條新的魚。
-- **驗證**：預設設定下重啟 Lively 兩次，種子都重新產生，user data 資料夾名稱每次不同。`CefDiskCache=true` 時，重啟 Lively、切到別的桌布再切回來，種子都相同。把桌布資料夾複製成新名稱再套用，origin 從 `231cb5c2a9538068` 變成 `2ee7267694e27843`，種子也重新產生。階段 4（2026-10-21）讀 v2.2.1.0 原始碼確認暫存資料夾的生命週期、介面位置和 origin 的算法：`WebView2UserDataFactory.cs`、`WallpaperPluginFactory.GetWebView2UserDataDir`、`AppInitializer.CleanTempFiles`、`SettingsWallpaperView.xaml`、`LinkUtil.GetStableHostName`。
+- **驗證**：預設設定下重啟 Lively 兩次，種子都重新產生，user data 資料夾名稱每次不同。`CefDiskCache=true` 時，重啟 Lively、切到別的桌布再切回來，種子都相同。把桌布資料夾複製成新名稱再套用，origin 從 `231cb5c2a9538068` 變成 `2ee7267694e27843`，種子也重新產生。階段 4（2026-10-21）讀 v2.2.1.0 原始碼確認暫存資料夾的生命週期、介面位置和 origin 的算法：`WebView2UserDataFactory.cs`、`WallpaperPluginFactory.GetWebView2UserDataDir`、`AppInitializer.CleanTempFiles`、`SettingsWallpaperView.xaml`、`LinkUtil.GetStableHostName`。同一天在 Lively 實測 `bettabyte.memory`：磁碟暫存關閉時，按餵食按鈕讓信任到 0.09、等它存檔，再用 `setwp` 重新套用，記憶回到「從頭開始」，天性和種子不變；Lively 關閉時直接改 `Settings.json` 的 `CefDiskCache` 為 `true` 再啟動，Lively 照用這個值，user data 改用 `PerScreen\Monitor_1`。同樣餵食、存檔後重啟 Lively，信任、飢餓、泡泡巢都讀回。重啟 Lively 時 player 直接結束，沒有存到 `pagehide`，最後不到一分鐘的變化會遺失。
 
 ## 桌布沒辦法自己讓資料保留，也寫不回 Lively
 
@@ -38,7 +38,7 @@
   - `label` 是唯讀文字，面板顯示的是它的 `value`（不是 `text`），不會送給頁面。
   - `textbox` 每打一個字就呼叫一次 `livelyPropertyListener`；面板關閉時把值寫進 SaveData 的屬性副本，之後每次載入都會送給頁面。頁面沒辦法改它。
 - **正確做法**：給主人看的說明用 `label`（`lively/LivelyProperties.json` 最上面的 `memoryNote`）。新增屬性後要處理屬性副本，見下面「新增屬性後」一節。
-- **驗證**：階段 4 讀原始碼確認；面板上的實際顯示見階段 4 的 Lively 實測。
+- **驗證**：階段 4 讀原始碼確認。實測：刪掉屬性副本後套用，Lively 依新檔重建的副本裡有 `memoryNote`（`type: label`）；載入時頁面收到其他七個屬性，沒有收到 `memoryNote`。面板上的實際樣子，留給主人驗收時看。
 
 ## 暫停時 rAF 會停，但 visibilitychange 不會觸發
 
