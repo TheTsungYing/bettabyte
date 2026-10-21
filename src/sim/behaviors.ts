@@ -390,6 +390,13 @@ const STARTLE_LOOK_VIGOR = 1.5;
 const FACED = 0.15;
 /** Investigating: how close (BL) to swim to the last known position, and how long to search. */
 const INVESTIGATE_REACH = 1.2;
+/** Give up on reaching the spot after this long and search from wherever the fish got to. */
+const INVESTIGATE_TRAVEL_SEC = 10;
+/**
+ * Bettas rarely swim steeply. Behaviors that follow the pointer keep the nose within this
+ * (rad, about 10 degrees) and pick spots they can reach at that slope.
+ */
+const ATTEND_PITCH = 0.18;
 const SEARCH_SEC = 4;
 const SEARCH_SWEEP = 0.7;
 /** Wary: distance (BL) the fish backs off to from a threat. */
@@ -411,6 +418,12 @@ function headFor(point: Readonly<Vec3>, body: Readonly<Kinematics>, bl: number):
   const distance = normalizeVec3(desired) / bl;
   headingOf(desired, body.yaw, heading);
   return distance;
+}
+
+/** Lowers or raises `spot` (in place) so it is reachable from `from` within ATTEND_PITCH. */
+function limitClimb(spot: Vec3, from: Readonly<Vec3>): void {
+  const climb = Math.hypot(spot.x - from.x, spot.z - from.z) * Math.tan(ATTEND_PITCH);
+  spot.y = clamp(spot.y, from.y - climb, from.y + climb);
 }
 
 function nextStage(state: BehaviorState): void {
@@ -514,15 +527,17 @@ export function stepBehavior(
         body.position.z + desired.z * along,
       );
       clampToComfort(scratch, ctx.bounds, tuning);
+      limitClimb(scratch, body.position);
       const toSpot = distanceVec3(scratch, body.position) / bl;
       if (distance > state.standoff + STANDOFF_SLACK && toSpot > tuning.arriveRadius) {
+        headFor(scratch, body, bl);
         wantSpeed = arriveSpeed(toSpot, 0.7, tuning);
         moving = true;
       } else if (distance < state.standoff - STANDOFF_SLACK) {
         reverse = clamp(state.standoff - distance, 0.3, 1);
       }
       // A pointer high above or below is followed with the eyes, not by tilting the whole body.
-      heading.pitch *= 0.6;
+      heading.pitch = clamp(heading.pitch, -ATTEND_PITCH, ATTEND_PITCH);
       turnFirst = false;
       if (state.elapsed >= state.timeout) state.done = true;
       break;
@@ -538,10 +553,12 @@ export function stepBehavior(
           body.position.z + desired.z * along,
         );
         clampToComfort(scratch, ctx.bounds, tuning);
+        limitClimb(scratch, body.position);
         const toSpot = headFor(scratch, body, bl);
+        heading.pitch = clamp(heading.pitch, -ATTEND_PITCH, ATTEND_PITCH);
         wantSpeed = arriveSpeed(toSpot, state.speed, tuning);
         moving = true;
-        if (toSpot < tuning.arriveRadius || state.elapsed >= 15) {
+        if (toSpot < tuning.arriveRadius || state.elapsed >= INVESTIGATE_TRAVEL_SEC) {
           nextStage(state);
           state.yaw = yawToward(state.target, body, body.yaw);
         }
@@ -560,7 +577,7 @@ export function stepBehavior(
     case 'wary': {
       if (p.lastKnownConfidence > 0) copyVec3(state.target, p.lastKnown);
       const distance = headFor(state.target, body, bl);
-      heading.pitch *= 0.5;
+      heading.pitch = clamp(heading.pitch, -ATTEND_PITCH, ATTEND_PITCH);
       if (distance < WARY_DISTANCE) reverse = clamp((WARY_DISTANCE - distance) / 2, 0.3, 1);
       turnFirst = false;
       if (mind.fear < 0.1 || state.elapsed >= state.timeout) state.done = true;

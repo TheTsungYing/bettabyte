@@ -2,9 +2,6 @@ import * as THREE from 'three';
 import { clamp } from '../sim/math';
 import type { TankBounds, Vec3 } from '../sim/world';
 
-/** The pointer may sit a little past the tank's side edges (the frame has a margin). */
-const SIDE_SLACK = 1.05;
-
 const ndc = new THREE.Vector3();
 const direction = new THREE.Vector3();
 
@@ -22,11 +19,9 @@ export function pointerToGlass(
   ndc.set(x, y, 0.5).unproject(camera);
   direction.copy(ndc).sub(camera.position);
   const t = direction.z !== 0 ? (bounds.halfDepth - camera.position.z) / direction.z : 0;
-  out.x = clamp(
-    camera.position.x + direction.x * t,
-    -bounds.halfWidth * SIDE_SLACK,
-    bounds.halfWidth * SIDE_SLACK,
-  );
+  // The frame shows a margin past the tank; a pointer there is held at the edge of the glass,
+  // or the fish would remember (and go looking for) a spot outside its tank.
+  out.x = clamp(camera.position.x + direction.x * t, -bounds.halfWidth, bounds.halfWidth);
   out.y = clamp(camera.position.y + direction.y * t, -bounds.halfHeight, bounds.halfHeight);
   out.z = bounds.halfDepth;
   return out;

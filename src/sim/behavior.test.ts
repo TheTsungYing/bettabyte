@@ -307,3 +307,37 @@ describe('waving at a fish that is watching', () => {
     });
   }
 });
+
+describe('investigating a corner', () => {
+  it('swims there nearly level and finishes in reasonable time', () => {
+    for (const seed of SEEDS) {
+      const world = createWorld(seed);
+      settle(world);
+      place(world, 0, -0.3, 0, -Math.PI / 2);
+      const pointer = scriptedPointer(world.bounds);
+      const { halfWidth, halfHeight } = world.bounds;
+      // The pointer ends up in the top right corner of the glass, then leaves.
+      for (let i = 0; i < 40; i++) {
+        stepWorld(world, DT, pointer.moveTo(halfWidth * (0.7 + i * 0.0075), halfHeight * 0.8));
+      }
+      let investigating = 0;
+      let maxPitch = 0;
+      let finished = false;
+      for (let i = 0; i < 400; i++) {
+        stepWorld(world, DT, pointer.leave());
+        const { behavior, body } = world.fish;
+        if (behavior.name === 'investigate') {
+          investigating += DT;
+          maxPitch = Math.max(maxPitch, Math.abs(body.pitch));
+        } else if (investigating > 0) {
+          finished = true;
+          break;
+        }
+      }
+      expect(investigating).toBeGreaterThan(0);
+      expect(finished).toBe(true);
+      expect(investigating).toBeLessThan(18);
+      expect(maxPitch).toBeLessThan(0.25);
+    }
+  });
+});

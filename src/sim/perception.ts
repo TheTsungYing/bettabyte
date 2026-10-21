@@ -131,6 +131,7 @@ export function stepPerception(
   p.returned = p.present && !wasPresent && p.absentSec >= mt.noveltyReturnAfter;
   p.absentSec = p.present ? 0 : p.absentSec + dtSec;
 
+  const distanceBefore = p.distance;
   if (p.hasPointer) {
     setVec3(
       toPointer,
@@ -178,11 +179,17 @@ export function stepPerception(
     );
   }
 
+  // Sight is alarmed by something coming at the fish, not by a pointer sweeping past it (the
+  // owner heading for another window). The lateral line only speaks for what the eyes miss.
+  const closing =
+    p.hasPointer && distanceBefore < FAR ? Math.max(distanceBefore - p.distance, 0) / dtSec : 0;
   const seenAlarm = p.inView
-    ? smoothstep(mt.startleSpeedMin, mt.startleSpeedMax, sudden) *
+    ? smoothstep(mt.startleSpeedMin, mt.startleSpeedMax, Math.min(closing, sudden)) *
       smoothstep(mt.startleReach, mt.startleReach * 0.33, p.distance)
     : 0;
-  const feltAlarm = smoothstep(mt.lateralSpeedMin, mt.lateralSpeedMax, sudden) * falloff;
+  const feltAlarm = p.inView
+    ? 0
+    : smoothstep(mt.lateralSpeedMin, mt.lateralSpeedMax, sudden) * falloff;
   p.stimulus = Math.max(seenAlarm, feltAlarm);
   const nearby = p.inView
     ? smoothstep(mt.startleReach, mt.startleReach * 0.33, p.distance)

@@ -104,3 +104,28 @@ describe('last known position', () => {
     expect(p.lastKnown).toEqual(vec3(1, 0, 0.2));
   });
 });
+
+describe('what alarms the eyes', () => {
+  const fast = 12 * BL * DT;
+
+  it('a pointer sweeping past is not alarming; one coming straight at the fish is', () => {
+    const body = fishAtOrigin();
+    // Sweeping sideways, 2 BL in front of the fish.
+    const sweep = createPerception();
+    sense(sweep, body, 2 * BL, -0.3, 0);
+    const passing = sense(sweep, body, 2 * BL, -0.3 + fast, fast).stimulus;
+    // Jabbing toward the fish from 3 BL to 1.8 BL in one tick.
+    const jab = createPerception();
+    sense(jab, body, 3 * BL, 0, 0);
+    const coming = sense(jab, body, 3 * BL - 1.2 * BL, 0, 1.2 * BL).stimulus;
+    expect(passing).toBeLessThan(M.startleThreshold / 2);
+    expect(coming).toBeGreaterThan(M.startleThreshold);
+  });
+
+  it('fast motion close by is rough, whichever way it goes', () => {
+    const body = fishAtOrigin();
+    const p = createPerception();
+    sense(p, body, 2 * BL, -0.3, 0);
+    expect(sense(p, body, 2 * BL, -0.3 + fast, fast).roughness).toBeGreaterThan(0.5);
+  });
+});

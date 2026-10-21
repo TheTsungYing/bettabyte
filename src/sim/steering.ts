@@ -176,10 +176,14 @@ export function keepClear(
 }
 
 const behind = vec3();
+/** Backing stops while the point half a body behind the centre is this close (BL) to a wall. */
+const REVERSE_CLEARANCE = 0.3;
 
 /**
- * How hard the fish may back up (0-1) without its tail entering a wall's comfort zone. Backing
- * is slow pectoral sculling; wall steering only looks ahead, so it is checked separately.
+ * How hard the fish may back up (0-1) without backing into the glass. Backing is slow pectoral
+ * sculling and wall steering only looks ahead, so it is checked separately. The check is
+ * against the glass itself, not the comfort zone: the tank is shallow front to back, and a fish
+ * facing the front glass would otherwise never be allowed to back off.
  */
 export function safeReverse(
   reverse: number,
@@ -188,13 +192,18 @@ export function safeReverse(
   tuning: FishTuning,
 ): number {
   if (reverse <= 0) return 0;
+  const bl = tuning.bodyLength;
   forwardOf(body.yaw, body.pitch, forward);
-  const reach = tuning.bodyLength;
+  const reach = 0.5 * bl;
   setVec3(
     behind,
     body.position.x - forward.x * reach,
     body.position.y - forward.y * reach,
     body.position.z - forward.z * reach,
   );
-  return isComfortable(behind, bounds, tuning) ? reverse : 0;
+  const keep = (tuning.skin + REVERSE_CLEARANCE) * bl;
+  for (const axis of AXES) {
+    if (Math.abs(behind[axis]) > halfExtent(bounds, axis) - keep) return 0;
+  }
+  return reverse;
 }

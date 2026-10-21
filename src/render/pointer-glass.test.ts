@@ -27,7 +27,7 @@ describe('pointerToGlass', () => {
     expect(out.x).toBeGreaterThan(0);
     expect(out.y).toBeGreaterThan(0);
     const corner = pointerToGlass(camera(), BOUNDS, 1, -1, vec3());
-    expect(corner.x).toBeLessThanOrEqual(BOUNDS.halfWidth * 1.05);
+    expect(corner.x).toBeLessThanOrEqual(BOUNDS.halfWidth);
     expect(corner.y).toBeGreaterThanOrEqual(-BOUNDS.halfHeight);
   });
 
