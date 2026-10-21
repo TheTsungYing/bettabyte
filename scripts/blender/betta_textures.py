@@ -91,6 +91,11 @@ HEAD_DARK = (0.11, 0.08, 0.065)
 HEAD_COPPER = (0.42, 0.27, 0.16)
 HEAD_MARBLE = (0.46, 0.38, 0.30)
 HEAD_SPECK = (0.55, 0.42, 0.24)
+# The wallpaper lights the tank from above, so the fish's side reads about a quarter darker than
+# in the Blender preview, and the head nearly black against the water. The head is lifted by
+# this much: sRGB x1.2 brightens its mostly diffuse shading in the wallpaper by about 17%
+# lightness. The body is metal and catches the environment instead.
+HEAD_GAIN = 1.2
 # Dark bronze: a pale iris reads as the white of a cartoon eye.
 IRIS = (0.30, 0.23, 0.15)
 HEAD_NET_DARK = (0.08, 0.06, 0.06)
@@ -251,6 +256,7 @@ def skin(geo, prof, u, phi, under_cover, fin_color=None):
     fleck = fleck * smoothstep(0.2, 0.26, u) * (1 - smoothstep(0.34, 0.38, u))
     fleck = fleck * smoothstep(-0.3, 0.0, up) * (1 - smoothstep(0.55, 0.75, up))
     head = mix(head, FLECK, fleck * 0.4)
+    head = np.clip(head * HEAD_GAIN, 0.0, 1.0)
     color = mix(head, body, to_body)
 
     # The gape: a short dark line from the top of the snout down and back (side view), with a
