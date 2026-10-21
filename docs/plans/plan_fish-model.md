@@ -86,7 +86,7 @@ blender --background --factory-startup --python scripts/blender/build_betta.py -
 
 | 檔案 | 改動 |
 |---|---|
-| `src/render/fish/model.ts`（新） | 用 GLTFLoader 載入 `betta.glb`（three 套件內附，不是新的相依套件）。依物件名稱產生 `aFin` = (`_fin`, 種類, 左右)：魚身、眼睛、鰓蓋是 0，長鰭是 1，胸鰭是 2。依材質合併成魚身、眼睛、魚鰭三個 mesh，維持 3 個 draw call |
+| `src/render/fish/model.ts`（新） | 用 GLTFLoader 載入 `betta.glb`（three 套件內附，不是新的相依套件）。先讀出各物件原點（胸鰭、鰓蓋的轉軸）和鰓蓋 extras 的 `hinge_axis`，再把每個物件的變換烘進頂點。依物件名稱產生 `aFin` = (`_fin`, 種類, 左右)：魚身、眼睛是 0，長鰭是 1，胸鰭是 2，鰓蓋 3、鰓膜 4（先保留給展鰭，平常跟魚身一起動）；鰓蓋、鰓膜另帶 `_flare`。依材質合併成魚身、眼睛、魚鰭三個 mesh，維持 3 個 draw call；鰓蓋要雙面繪製 |
 | `src/render/fish/deform.ts` | 胸鰭的轉軸改從模型的 `fin.pectoral.*` 原點讀取，不再由外觀參數計算 |
 | `src/render/fish/fish-view.ts` | 改用載入的模型。材質換成自己的 `MeshPhysicalMaterial`，沿用 `.glb` 的貼圖：魚身加上虹彩，魚鰭加上 sheen 並關閉 depthWrite，延續現在的做法。平常的收攏量從 0 改成約 85% 張開 |
 | `src/main.ts` | 先載入模型，再建立魚 |
