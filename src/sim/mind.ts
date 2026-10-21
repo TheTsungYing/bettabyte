@@ -1,5 +1,5 @@
 import type { GaitName } from './gait';
-import { clamp, smoothingFactor } from './math';
+import { clamp, smoothingFactor, smoothstep } from './math';
 import type { Perception } from './perception';
 import type { Temperament } from './temperament';
 import type { MindTuning } from './tuning';
@@ -14,10 +14,83 @@ export interface Mind {
   curiosity: number;
   /** How much the pointer still has to offer: used up by watching, restored by time spent on other things. */
   novelty: number;
+  /** Need: rises for hours after a meal (slower asleep); each pellet takes some away. */
+  hunger: number;
+  /** Need: breath held since the last gulp of air at the surface (the labyrinth organ). */
+  air: number;
+  /** This breath's pace (x the base rate); varies a little from one breath to the next. */
+  airPace: number;
+  /** Need: the circadian sleepiness, held down for a few minutes after being woken at night. */
+  sleepiness: number;
+  /** Seconds since the fish last finished a rest; a daytime lie-down is due after `restDue`. */
+  sinceRest: number;
+  restDue: number;
+  /** Seconds since something woke the fish from sleep. */
+  awokenSec: number;
+  /** Tonight's sleeping place (index into the decor's perches), or -1 until the fish gets drowsy. */
+  sleepSpot: number;
+  /** Recent glass taps, decaying; a run of them sends the fish into hiding. */
+  tapPressure: number;
 }
 
+/** Stand-in for "long ago": finite, so state survives a JSON round trip. */
+const LONG_AGO = 1e9;
+
 export function createMind(): Mind {
-  return { energy: 1, fear: 0, curiosity: 0.3, novelty: 1 };
+  return {
+    energy: 1,
+    fear: 0,
+    curiosity: 0.3,
+    novelty: 1,
+    // Nothing is saved across launches (Lively clears storage), so start a little peckish.
+    hunger: 0.5,
+    air: 0.3,
+    airPace: 1,
+    sleepiness: 0,
+    sinceRest: 0,
+    restDue: 900,
+    awokenSec: LONG_AGO,
+    sleepSpot: -1,
+    tapPressure: 0,
+  };
+}
+
+/** A fish eats a pellet: hunger drops by a pellet's worth. */
+export function eatPellet(mind: Mind, mt: Readonly<MindTuning>): void {
+  mind.hunger = clamp(mind.hunger - mt.pelletSatiety, 0, 1);
+}
+
+/** A gulp of air at the surface; the next breath's pace varies by +-20%. */
+export function gulpAir(mind: Mind, roll: number): void {
+  mind.air = 0;
+  mind.airPace = 0.8 + 0.4 * roll;
+}
+
+/** Ends a rest: the next daytime lie-down falls due 10-20 minutes later (with the default tuning). */
+export function finishRest(mind: Mind, mt: Readonly<MindTuning>, roll: number): void {
+  mind.sinceRest = 0;
+  mind.restDue = mt.restEveryMin + roll * (mt.restEveryMax - mt.restEveryMin);
+}
+
+/** Woken at night: sleepiness stays down for a few minutes. */
+export function wakeUp(mind: Mind): void {
+  mind.awokenSec = 0;
+}
+
+/**
+ * Catching up after a long gap (the wallpaper was paused for hours): needs move on by the time
+ * that passed, moods and the moment's attention are gone, and the fish is rested.
+ */
+export function catchUpMind(mind: Mind, gapSec: number, mt: Readonly<MindTuning>): void {
+  mind.hunger = clamp(mind.hunger + mt.hungerRate * gapSec, 0, 1);
+  mind.air = clamp(mind.air, 0, 0.5);
+  mind.energy = 1;
+  mind.fear = 0;
+  mind.curiosity = 0.3;
+  mind.novelty = 1;
+  mind.sinceRest += gapSec;
+  mind.awokenSec = LONG_AGO;
+  mind.tapPressure = 0;
 }
 
 /** Bold fish fear less: x1.4 at boldness 0, x1 at 0.5, x0.6 at 1. */
@@ -51,6 +124,10 @@ export interface MindInput {
   readonly attending: boolean;
   readonly temperament: Readonly<Temperament>;
   readonly tuning: Readonly<MindTuning>;
+  /** Settled in sleep: needs slow down. */
+  readonly asleep: boolean;
+  /** Sleepiness the time of day calls for (from the circadian clock). */
+  readonly circadianSleepiness: number;
 }
 
 export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
@@ -62,6 +139,19 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   if (input.resting) recover = mt.energyRecoverRest;
   else if (input.gait === 'hover') recover = mt.energyRecoverHover;
   mind.energy = clamp(mind.energy + (recover - drain) * dtSec, 0, 1);
+
+  const slow = input.asleep ? mt.asleepNeedFactor : 1;
+  mind.hunger = clamp(mind.hunger + mt.hungerRate * slow * dtSec, 0, 1);
+  const breathe = input.asleep ? mt.airRateAsleep : mt.airRate + mt.airRatePerSpeed * input.speed;
+  mind.air = clamp(mind.air + breathe * mind.airPace * dtSec, 0, 1);
+
+  mind.awokenSec += dtSec;
+  const roused = 1 - smoothstep(mt.wakeHoldSec, mt.wakeHoldSec + mt.wakeFadeSec, mind.awokenSec);
+  mind.sleepiness = input.circadianSleepiness * (1 - roused);
+  // The urge to lie down keeps building through a rest (so the rest is not cut short); it is
+  // reset when the rest ends (`finishRest`), and by a night's sleep.
+  mind.sinceRest = input.asleep ? 0 : mind.sinceRest + dtSec;
+  mind.tapPressure *= 0.5 ** (dtSec / mt.tapPressureHalfLife);
 
   mind.fear *= 0.5 ** (dtSec / mt.fearHalfLife);
   mind.fear = clamp(mind.fear + p.roughness * mt.roughFear * fearScale(t) * dtSec, 0, 1);

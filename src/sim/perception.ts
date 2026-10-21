@@ -58,6 +58,16 @@ export interface Perception {
   lastKnown: Vec3;
   /** 0 = nothing remembered; 1 = seen this tick. */
   lastKnownConfidence: number;
+  /** The glass was tapped this tick, this far away (BL). */
+  tapped: boolean;
+  tapDistance: number;
+  /** Nearest pellet the fish can see or feel (index into the food pool), or -1. */
+  food: number;
+  /** Distance (BL) from the mouth to that pellet. */
+  foodDistance: number;
+  /** Something splashed in (a pellet): where, and how many more seconds it is worth a glance. */
+  glance: Vec3;
+  glanceSec: number;
 }
 
 /**
@@ -90,6 +100,12 @@ export function createPerception(): Perception {
     lateralBias: 0,
     lastKnown: vec3(),
     lastKnownConfidence: 0,
+    tapped: false,
+    tapDistance: FAR,
+    food: -1,
+    foodDistance: FAR,
+    glance: vec3(),
+    glanceSec: 0,
   };
 }
 
@@ -107,7 +123,11 @@ export function forgetLastKnown(perception: Perception): void {
   perception.lastKnownConfidence = 0;
 }
 
-/** Updates what the fish senses of the pointer, from where its body is right now. */
+/**
+ * Updates what the fish senses of the pointer, from where its body is right now. A sleeping
+ * fish keeps track of the pointer's speed (so waking does not read old motion as a flick) but
+ * notices nothing.
+ */
 export function stepPerception(
   p: Perception,
   input: Readonly<PointerStimulus>,
@@ -116,7 +136,10 @@ export function stepPerception(
   mt: Readonly<MindTuning>,
   rng: Rng,
   dtSec: number,
+  asleep = false,
 ): void {
+  p.tapped = false;
+  p.glanceSec = Math.max(p.glanceSec - dtSec, 0);
   const bl = tuning.bodyLength;
   p.hasPointer = input.pointer !== null;
   if (input.pointer) copyVec3(p.pointer, input.pointer);
@@ -152,8 +175,8 @@ export function stepPerception(
     p.distance = FAR;
   }
 
-  p.inView = p.present && p.angle <= mt.fieldOfView / 2;
-  const near = p.hasPointer && p.distance < mt.lateralRange;
+  p.inView = !asleep && p.present && p.angle <= mt.fieldOfView / 2;
+  const near = !asleep && p.hasPointer && p.distance < mt.lateralRange;
   const falloff = near ? 1 - (p.distance / mt.lateralRange) ** 2 : 0;
   p.lateral = smoothstep(mt.lateralSpeedMin, mt.lateralSpeedMax, speed) * falloff;
 
@@ -207,5 +230,88 @@ export function stepPerception(
   } else if (p.lastKnownConfidence > 0) {
     p.lastKnownConfidence *= 0.5 ** (dtSec / mt.lastKnownHalfLife);
     if (p.lastKnownConfidence < FORGET_BELOW) p.lastKnownConfidence = 0;
+  }
+}
+
+/**
+ * A tap on the glass at `point`: close by it is alarming (this tick's stimulus, which may
+ * startle); farther off it only tells the fish roughly where something happened, like the
+ * lateral line would. Taps are heard asleep or awake; the caller decides what waking means.
+ */
+export function noticeTap(
+  p: Perception,
+  point: Readonly<Vec3>,
+  body: Readonly<Kinematics>,
+  tuning: FishTuning,
+  mt: Readonly<MindTuning>,
+): void {
+  const bl = tuning.bodyLength;
+  const distance =
+    Math.hypot(point.x - body.position.x, point.y - body.position.y, point.z - body.position.z) /
+    bl;
+  p.tapped = true;
+  p.tapDistance = Math.min(p.tapDistance, distance);
+  // Fully alarming within the reach, fading out over the next body length.
+  const alarm = 1 - smoothstep(mt.tapStartleReach - 0.5, mt.tapStartleReach + 0.5, distance);
+  p.stimulus = Math.max(p.stimulus, alarm);
+  copyVec3(p.source, point);
+  copyVec3(p.lastKnown, point);
+  p.lastKnownConfidence = Math.max(p.lastKnownConfidence, FELT_CONFIDENCE);
+}
+
+/** Something splashed in at `point` (a pellet): worth a glance for a couple of seconds. */
+export function noticeSplash(p: Perception, point: Readonly<Vec3>): void {
+  copyVec3(p.glance, point);
+  p.glanceSec = GLANCE_SEC;
+}
+
+const GLANCE_SEC = 2;
+/** Pellets are small: seen within this distance (BL), felt (the lateral line) much closer. */
+const FOOD_SIGHT = 8;
+const FOOD_FEEL = 1.5;
+/** The mouth is this far (BL) ahead of the body centre. */
+export const MOUTH_AHEAD = 0.45;
+
+export interface PelletView {
+  readonly stage: string;
+  readonly position: Readonly<Vec3>;
+}
+
+const mouth = vec3();
+
+/** Picks the nearest pellet in sight (or right by the mouth); none while asleep. */
+export function senseFood(
+  p: Perception,
+  pellets: readonly PelletView[],
+  body: Readonly<Kinematics>,
+  tuning: FishTuning,
+  mt: Readonly<MindTuning>,
+  asleep: boolean,
+): void {
+  p.food = -1;
+  p.foodDistance = FAR;
+  if (asleep) return;
+  const bl = tuning.bodyLength;
+  forwardOf(body.yaw, body.pitch, forward);
+  setVec3(
+    mouth,
+    body.position.x + forward.x * MOUTH_AHEAD * bl,
+    body.position.y + forward.y * MOUTH_AHEAD * bl,
+    body.position.z + forward.z * MOUTH_AHEAD * bl,
+  );
+  for (let i = 0; i < pellets.length; i++) {
+    const pellet = pellets[i];
+    if (!pellet || pellet.stage === 'free' || pellet.stage === 'falling') continue;
+    const dx = pellet.position.x - mouth.x;
+    const dy = pellet.position.y - mouth.y;
+    const dz = pellet.position.z - mouth.z;
+    const length = Math.hypot(dx, dy, dz);
+    const distance = length / bl;
+    const dot = length > 1e-9 ? (dx * forward.x + dy * forward.y + dz * forward.z) / length : 1;
+    const seen = distance < FOOD_SIGHT && Math.acos(clamp(dot, -1, 1)) <= mt.fieldOfView / 2;
+    if ((seen || distance < FOOD_FEEL) && distance < p.foodDistance) {
+      p.food = i;
+      p.foodDistance = distance;
+    }
   }
 }

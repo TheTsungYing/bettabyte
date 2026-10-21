@@ -30,6 +30,10 @@ export interface SwimPose {
   finPhase: number;
   /** Pectoral fin flutter strength, 0-1. */
   finFlutter: number;
+  /** Lying still, 0-1: fins relaxed, body tilted a little (1 = asleep). */
+  slump: number;
+  /** Night colours, 0-1: a sleeping betta pales. */
+  pallor: number;
 }
 
 /** What the intent layer asks of the gait layer each tick. */
@@ -40,6 +44,8 @@ export interface GaitRequest {
   burst: boolean;
   /** Tail beats for this burst; 0 picks a random count. A set count also cuts a glide short (a startle). */
   burstBeats?: number;
+  /** Lying still, 0-1: a resting or sleeping fish fans its pectorals slowly and barely moves its tail. */
+  calm?: number;
 }
 
 export function createGaitState(tuning: FishTuning): GaitState {
@@ -54,7 +60,7 @@ export function createGaitState(tuning: FishTuning): GaitState {
 }
 
 export function createSwimPose(): SwimPose {
-  return { tailPhase: 0, tailAmplitude: 0, finPhase: 0, finFlutter: 0 };
+  return { tailPhase: 0, tailAmplitude: 0, finPhase: 0, finFlutter: 0, slump: 0, pallor: 0 };
 }
 
 export function copySwimPose(out: SwimPose, from: Readonly<SwimPose>): void {
@@ -62,6 +68,8 @@ export function copySwimPose(out: SwimPose, from: Readonly<SwimPose>): void {
   out.tailAmplitude = from.tailAmplitude;
   out.finPhase = from.finPhase;
   out.finFlutter = from.finFlutter;
+  out.slump = from.slump;
+  out.pallor = from.pallor;
 }
 
 export function turnRateFor(gait: GaitName, tuning: FishTuning): number {
@@ -185,6 +193,13 @@ export function stepGait(
       finHz = tuning.cruiseFinHz;
       flutter = tuning.glideFinFlutter;
       break;
+  }
+
+  const calm = clamp(request.calm ?? 0, 0, 1);
+  if (gait.name === 'hover' && calm > 0) {
+    tailAmp *= 1 - 0.7 * calm;
+    finHz *= 1 - 0.65 * calm;
+    flutter *= 1 - 0.5 * calm;
   }
 
   // A burst snaps in within a beat; everything else eases so the tail never pops.

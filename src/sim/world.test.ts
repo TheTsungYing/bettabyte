@@ -35,6 +35,7 @@ describe('world', () => {
       const pointer = scriptedPointer(world.bounds);
       let minClearance = Number.POSITIVE_INFINITY;
       let travelled = 0;
+      let sinceVertical = 0;
       for (let i = 0; i < 10_000; i++) {
         const phase = Math.floor(i / 1000) % 3;
         // Nothing; a pointer jumping wildly over the glass (startles); a slow, gentle one.
@@ -47,10 +48,18 @@ describe('world', () => {
         stepWorld(world, DT, input);
         const { position: p } = world.fish.body;
         const { position: q } = world.fish.prevBody;
+        // Going up for air (or a floating pellet) and lying on the sand are meant to reach the
+        // surface and the floor, and the fish takes a few seconds to drift back out after; the
+        // side and front glass must still be kept clear.
+        const name = world.fish.behavior.name;
+        sinceVertical = ['surface', 'eat', 'forage', 'sleep', 'rest'].includes(name)
+          ? 0
+          : sinceVertical + DT;
+        const vertical = sinceVertical < 5 ? Number.POSITIVE_INFINITY : halfHeight - Math.abs(p.y);
         minClearance = Math.min(
           minClearance,
           halfWidth - Math.abs(p.x),
-          halfHeight - Math.abs(p.y),
+          vertical,
           halfDepth - Math.abs(p.z),
         );
         travelled += Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);

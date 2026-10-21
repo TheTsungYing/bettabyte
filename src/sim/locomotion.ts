@@ -40,6 +40,16 @@ export interface LocomotionCommand {
   brake: number;
   /** Backing up with the pectoral fins, 0-1 of `reverseAccel`; bettas can scull backwards slowly. */
   reverse: number;
+  /** Pitch ceiling (rad) for this tick; defaults to `maxPitch`. Rising for a gulp of air or a pellet tilts further. */
+  pitchLimit?: number;
+  /** How close (BL) the body centre may come to the surface and the floor; default `skin`. */
+  skinTop?: number;
+  skinBottom?: number;
+}
+
+/** Anything solid in the water besides the glass; the body is kept out of it. */
+export interface Solids {
+  pushOut(position: Vec3, velocity: Vec3): void;
 }
 
 export function createKinematics(position: Readonly<Vec3>, yaw: number): Kinematics {
@@ -91,8 +101,16 @@ function steerRate(
 
 const forward = vec3();
 
-/** Advances the body one tick: turn toward the command, push, drag, then keep inside the tank. */
-export function stepLocomotion(
+/** Never closer than this (BL) to the surface or the floor, whatever the behavior allows. */
+const HARD_SKIN = 0.1;
+/** A fish left closer than its skin (a gulp of air just ended) eases back at this speed (BL/s). */
+const SKIN_RECOVERY = 0.6;
+
+/**
+ * Surface and floor: behaviors may come closer than `skin` (to breathe, or lie on the sand).
+ * When they stop asking, the body drifts back out instead of jumping to the usual limit.
+ */
+function keepVertical(
   k: Kinematics,
   command: Readonly<LocomotionCommand>,
   tuning: FishTuning,
@@ -100,6 +118,33 @@ export function stepLocomotion(
   dtSec: number,
 ): void {
   const bl = tuning.bodyLength;
+  const p = k.position;
+  const v = k.velocity;
+  const half = bounds.halfHeight;
+  const hard = half - HARD_SKIN * bl;
+  const upper = half - Math.max(command.skinTop ?? tuning.skin, HARD_SKIN) * bl;
+  const lower = -half + Math.max(command.skinBottom ?? tuning.skin, HARD_SKIN) * bl;
+  const recover = SKIN_RECOVERY * bl * dtSec;
+  if (p.y > upper) {
+    p.y = Math.min(p.y, hard) - Math.min(p.y - upper, recover);
+    if (v.y > 0) v.y = 0;
+  } else if (p.y < lower) {
+    p.y = Math.max(p.y, -hard) + Math.min(lower - p.y, recover);
+    if (v.y < 0) v.y = 0;
+  }
+}
+
+/** Advances the body one tick: turn toward the command, push, drag, then keep inside the tank. */
+export function stepLocomotion(
+  k: Kinematics,
+  command: Readonly<LocomotionCommand>,
+  tuning: FishTuning,
+  bounds: TankBounds,
+  dtSec: number,
+  solids?: Solids,
+): void {
+  const bl = tuning.bodyLength;
+  const pitchLimit = command.pitchLimit ?? tuning.maxPitch;
 
   k.yawRate = steerRate(
     k.yawRate,
@@ -110,7 +155,7 @@ export function stepLocomotion(
   );
   k.yaw = wrapAngle(k.yaw + k.yawRate * dtSec);
 
-  const desiredPitch = clamp(command.desiredPitch, -tuning.maxPitch, tuning.maxPitch);
+  const desiredPitch = clamp(command.desiredPitch, -pitchLimit, pitchLimit);
   k.pitchRate = steerRate(
     k.pitchRate,
     desiredPitch - k.pitch,
@@ -118,9 +163,13 @@ export function stepLocomotion(
     tuning.pitchAccel,
     dtSec,
   );
+  const pitchBefore = k.pitch;
   k.pitch += k.pitchRate * dtSec;
-  if (Math.abs(k.pitch) > tuning.maxPitch) {
-    k.pitch = clamp(k.pitch, -tuning.maxPitch, tuning.maxPitch);
+  // Past the limit the pitch may only shrink: after a steep climb the nose eases back down
+  // instead of snapping level when the limit drops back.
+  if (Math.abs(k.pitch) > pitchLimit && Math.abs(k.pitch) > Math.abs(pitchBefore)) {
+    const hard = Math.max(pitchLimit, Math.abs(pitchBefore));
+    k.pitch = clamp(k.pitch, -hard, hard);
     k.pitchRate = 0;
   }
 
@@ -159,7 +208,9 @@ export function stepLocomotion(
   p.z += v.z * dtSec;
 
   const skin = tuning.skin * bl;
+  keepVertical(k, command, tuning, bounds, dtSec);
   for (const axis of AXES) {
+    if (axis === 'y') continue;
     const limit = halfExtent(bounds, axis) - skin;
     if (p[axis] > limit) {
       p[axis] = limit;
@@ -169,4 +220,5 @@ export function stepLocomotion(
       if (v[axis] < 0) v[axis] = 0;
     }
   }
+  solids?.pushOut(p, v);
 }

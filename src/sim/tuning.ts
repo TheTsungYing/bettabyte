@@ -214,6 +214,28 @@ export interface MindTuning {
 
   /** Debug slider: preferred distance (BL) from the pointer while watching it. */
   watchDistance: number;
+
+  /** Hunger per second; from full it takes about 8 hours to start feeling hungry. */
+  hungerRate: number;
+  /** Hunger a pellet takes away; five or six fill a hungry fish. */
+  pelletSatiety: number;
+  /** Hunger and breath build this much slower while asleep. */
+  asleepNeedFactor: number;
+  /** Breath held per second awake (plus per BL/s of speed) and asleep; tuned so the fish surfaces every 3-6 minutes awake and every 20-30 asleep. */
+  airRate: number;
+  airRatePerSpeed: number;
+  airRateAsleep: number;
+  /** A daytime lie-down falls due this many seconds after the last rest (picked between the two). */
+  restEveryMin: number;
+  restEveryMax: number;
+  /** Woken at night: sleepiness stays down this long, then returns over the fade. */
+  wakeHoldSec: number;
+  wakeFadeSec: number;
+  /** A tap within this distance (BL) startles; farther ones only draw a look. */
+  tapStartleReach: number;
+  /** Fear a tap right beside the fish adds (less with distance). */
+  tapFear: number;
+  tapPressureHalfLife: number;
 }
 
 export const DEFAULT_MIND_TUNING: Readonly<MindTuning> = {
@@ -258,4 +280,18 @@ export const DEFAULT_MIND_TUNING: Readonly<MindTuning> = {
   decisionInterval: 0.5,
 
   watchDistance: 1.5,
+
+  hungerRate: 0.45 / (8 * 3600),
+  pelletSatiety: 0.18,
+  asleepNeedFactor: 0.5,
+  airRate: 0.0026,
+  airRatePerSpeed: 0.0008,
+  airRateAsleep: 0.00058,
+  restEveryMin: 600,
+  restEveryMax: 1200,
+  wakeHoldSec: 120,
+  wakeFadeSec: 180,
+  tapStartleReach: 3,
+  tapFear: 0.3,
+  tapPressureHalfLife: 20,
 };

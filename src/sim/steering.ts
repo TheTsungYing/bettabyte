@@ -1,3 +1,4 @@
+import { type Decor, obstacleGap, obstacleNormal } from './decor';
 import { forwardOf, halfExtent, type Kinematics, speedOf, type TankBounds } from './locomotion';
 import { clamp, TAU, wrapAngle } from './math';
 import type { FishTuning } from './tuning';
@@ -32,6 +33,7 @@ export function avoidWalls(
   bounds: TankBounds,
   tuning: FishTuning,
   out: Vec3,
+  open: Readonly<KeepClearOptions> = NO_OPTIONS,
 ): number {
   const ahead = tuning.lookAhead * tuning.bodyLength + speed * tuning.lookAheadSec;
   setVec3(out, 0, 0, 0);
@@ -40,10 +42,67 @@ export function avoidWalls(
     const half = halfExtent(bounds, axis);
     const margin = wallMarginFor(bounds, axis, tuning);
     const probe = position[axis] + forward[axis] * ahead;
-    const fromBody = push(position[axis], half, margin);
-    const fromProbe = push(probe, half, margin);
+    let fromBody = push(position[axis], half, margin);
+    let fromProbe = push(probe, half, margin);
+    // A destination by the glass (a perch on the hammock) opens that side's comfort zone.
+    const reach = open.reach?.[axis];
+    if (reach !== undefined && push(reach, half, margin) !== 0) {
+      const side = Math.sign(push(reach, half, margin));
+      if (Math.sign(fromBody) === side) fromBody = 0;
+      if (Math.sign(fromProbe) === side) fromProbe = 0;
+    }
+    // The surface (going up for air) or the floor (lying on the sand) may be the destination.
+    if (axis === 'y' && ((open.openTop && fromBody < 0) || (open.openBottom && fromBody > 0)))
+      fromBody = 0;
+    if (axis === 'y' && ((open.openTop && fromProbe < 0) || (open.openBottom && fromProbe > 0)))
+      fromProbe = 0;
     out[axis] = fromBody + fromProbe;
     urgency = Math.max(urgency, Math.abs(fromBody), Math.abs(fromProbe));
+  }
+  return clamp(urgency, 0, 1);
+}
+
+/** Keep this far (BL) from the decor's outline. */
+const OBSTACLE_MARGIN = 0.7;
+const probePoint = vec3();
+const away = vec3();
+
+/**
+ * Repulsion from the decor at the body and at a point ahead, like `avoidWalls`; adds into `out`
+ * and returns the urgency. `ignore` is the obstacle the fish is settling against, if any.
+ */
+export function avoidObstacles(
+  position: Readonly<Vec3>,
+  forward: Readonly<Vec3>,
+  speed: number,
+  decor: Decor,
+  ignore: number,
+  tuning: FishTuning,
+  out: Vec3,
+): number {
+  const bl = tuning.bodyLength;
+  const margin = OBSTACLE_MARGIN * bl;
+  const ahead = tuning.lookAhead * bl + speed * tuning.lookAheadSec;
+  let urgency = 0;
+  for (let i = 0; i < decor.obstacles.length; i++) {
+    const o = decor.obstacles[i];
+    if (!o || i === ignore) continue;
+    for (let k = 0; k < 2; k++) {
+      setVec3(
+        probePoint,
+        position.x + forward.x * ahead * k,
+        position.y + forward.y * ahead * k,
+        position.z + forward.z * ahead * k,
+      );
+      const gap = obstacleGap(o, probePoint);
+      if (gap >= margin) continue;
+      const strength = Math.min((margin - gap) / margin, 1.5);
+      obstacleNormal(o, probePoint, away);
+      out.x += away.x * strength;
+      out.y += away.y * strength;
+      out.z += away.z * strength;
+      urgency = Math.max(urgency, strength);
+    }
   }
   return clamp(urgency, 0, 1);
 }
@@ -138,6 +197,20 @@ export function turnThroughOpenWater(
  */
 export const CRAWL_SPEED = 0.35;
 
+export interface KeepClearOptions {
+  /** Let the fish reach the surface (a gulp of air, a floating pellet). */
+  readonly openTop?: boolean;
+  /** Let the fish reach the floor (lying on the sand, picking at it). */
+  readonly openBottom?: boolean;
+  readonly decor?: Decor;
+  /** Obstacle not to avoid (the one the fish is settling against); -1 for none. */
+  readonly ignore?: number;
+  /** Where the fish is heading, if that lies by the glass on purpose (a perch). */
+  readonly reach?: Readonly<Vec3>;
+}
+
+export const NO_OPTIONS: KeepClearOptions = {};
+
 const forward = vec3();
 const wallPush = vec3();
 const blended = vec3();
@@ -155,11 +228,26 @@ export function keepClear(
   body: Readonly<Kinematics>,
   bounds: TankBounds,
   tuning: FishTuning,
+  options: Readonly<KeepClearOptions> = NO_OPTIONS,
 ): number {
   if (!active) return wantSpeed;
   forwardOf(body.yaw, body.pitch, forward);
   const speed = speedOf(body);
-  const urgency = avoidWalls(body.position, forward, speed, bounds, tuning, wallPush);
+  let urgency = avoidWalls(body.position, forward, speed, bounds, tuning, wallPush, options);
+  if (options.decor) {
+    urgency = Math.max(
+      urgency,
+      avoidObstacles(
+        body.position,
+        forward,
+        speed,
+        options.decor,
+        options.ignore ?? -1,
+        tuning,
+        wallPush,
+      ),
+    );
+  }
   let result = wantSpeed;
   if (urgency > 0) {
     forwardOf(heading.yaw, heading.pitch, blended);

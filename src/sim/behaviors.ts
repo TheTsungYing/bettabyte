@@ -1,40 +1,57 @@
-import type { NoiseFunction2D } from 'simplex-noise';
-import type { GaitRequest, GaitState } from './gait';
-import { forwardOf, type Kinematics, type TankBounds } from './locomotion';
+import {
+  ATTEND_PITCH,
+  type BehaviorContext,
+  type BehaviorName,
+  type BehaviorOutput,
+  type BehaviorState,
+  createDrive,
+  desired,
+  headFor,
+  limitClimb,
+  nextStage,
+  resetDrive,
+  type ScoredBehavior,
+  yawToward,
+} from './behavior-kit';
+import { nearObstacle } from './decor';
+import {
+  loungeUrge,
+  startEat,
+  startForage,
+  startHide,
+  startRest,
+  startSleep,
+  startSurface,
+  stepEat,
+  stepForage,
+  stepHide,
+  stepRest,
+  stepSleep,
+  stepSurface,
+} from './habits';
+import { forwardOf } from './locomotion';
 import { clamp, smoothstep, wrapAngle } from './math';
-import type { Mind } from './mind';
-import { forgetLastKnown, type Perception } from './perception';
-import type { Rng } from './rng';
+import { forgetLastKnown } from './perception';
 import {
   arriveSpeed,
   CRAWL_SPEED,
   clampToComfort,
   comfortLimit,
-  headingOf,
   keepClear,
   roomAlong,
   safeReverse,
 } from './steering';
-import type { Temperament } from './temperament';
-import type { FishTuning, MindTuning } from './tuning';
-import { AXES, copyVec3, distanceVec3, normalizeVec3, setVec3, type Vec3, vec3 } from './vec3';
+import { AXES, copyVec3, distanceVec3, setVec3, type Vec3, vec3 } from './vec3';
 
-/**
- * One thing the fish keeps doing for a while. All but `startle` compete on score; a startle is
- * a reflex that cuts in whenever a stimulus is strong enough.
- */
-export type BehaviorName =
-  | 'explore'
-  | 'hover'
-  | 'look'
-  | 'dash'
-  | 'rest'
-  | 'watch'
-  | 'investigate'
-  | 'wary'
-  | 'startle';
-
-export type ScoredBehavior = Exclude<BehaviorName, 'startle'>;
+export {
+  type BehaviorContext,
+  type BehaviorName,
+  type BehaviorOutput,
+  type BehaviorState,
+  createBehavior,
+  createBehaviorOutput,
+  type ScoredBehavior,
+} from './behavior-kit';
 
 export const SCORED_BEHAVIORS: readonly ScoredBehavior[] = [
   'explore',
@@ -45,6 +62,11 @@ export const SCORED_BEHAVIORS: readonly ScoredBehavior[] = [
   'watch',
   'investigate',
   'wary',
+  'surface',
+  'eat',
+  'forage',
+  'sleep',
+  'hide',
 ];
 
 /** Seconds a behavior runs before score changes alone may replace it. */
@@ -57,92 +79,17 @@ const MIN_SEC: Readonly<Record<BehaviorName, number>> = {
   watch: 2,
   investigate: 3,
   wary: 2,
+  // A gulp of air is seen through; it is over in seconds.
+  surface: 30,
+  eat: 2,
+  forage: 3,
+  sleep: 20,
+  hide: 5,
   startle: 0,
 };
 
 export function minSecFor(name: BehaviorName): number {
   return MIN_SEC[name];
-}
-
-export interface BehaviorState {
-  name: BehaviorName;
-  elapsed: number;
-  /** Give up after this many seconds. */
-  timeout: number;
-  /** Destination, anchor, a point to face, or the source of a threat. */
-  target: Vec3;
-  /** Cruise speed for explore and similar, BL/s. */
-  speed: number;
-  /** Heading to hold while hovering or looking; the escape heading of a startle. */
-  yaw: number;
-  pitch: number;
-  /**
-   * How briskly this behavior turns (scales turn rate and angular acceleration); above 1 only
-   * for a startle.
-   */
-  vigor: number;
-  /** Sub-step of a multi-step behavior (startle, investigate). */
-  stage: number;
-  /** `elapsed` when the current stage began. */
-  stageStart: number;
-  /** watch: distance (BL) the fish is comfortable keeping from the pointer right now. */
-  standoff: number;
-  /** dash, startle: the burst has been requested. */
-  launched: boolean;
-  /** Finished; the brain picks the next behavior. */
-  done: boolean;
-}
-
-export interface BehaviorContext {
-  readonly rng: Rng;
-  readonly noise: NoiseFunction2D;
-  readonly timeSec: number;
-  readonly bounds: TankBounds;
-  readonly tuning: FishTuning;
-  readonly mindTuning: Readonly<MindTuning>;
-  readonly temperament: Readonly<Temperament>;
-  readonly body: Readonly<Kinematics>;
-  readonly gait: Readonly<GaitState>;
-  /** Mutable: investigating clears the last known position. */
-  readonly perception: Perception;
-  readonly mind: Readonly<Mind>;
-}
-
-export interface BehaviorOutput {
-  desiredYaw: number;
-  desiredPitch: number;
-  vigor: number;
-  /** Pectoral backing, 0-1. */
-  reverse: number;
-  request: GaitRequest;
-}
-
-export function createBehaviorOutput(): BehaviorOutput {
-  return {
-    desiredYaw: 0,
-    desiredPitch: 0,
-    vigor: 1,
-    reverse: 0,
-    request: { speed: 0, burst: false, burstBeats: 0 },
-  };
-}
-
-export function createBehavior(position: Readonly<Vec3>, yaw: number): BehaviorState {
-  return {
-    name: 'hover',
-    elapsed: 0,
-    timeout: 1.5,
-    target: copyVec3(vec3(), position),
-    speed: 0,
-    yaw,
-    pitch: 0,
-    vigor: 1,
-    stage: 0,
-    stageStart: 0,
-    standoff: 0,
-    launched: false,
-    done: false,
-  };
 }
 
 // --- Scoring --------------------------------------------------------------------------------
@@ -153,20 +100,28 @@ export function createBehavior(position: Readonly<Vec3>, yaw: number): BehaviorS
  * the odd dash.
  */
 export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): number {
-  const { mind, perception: p, temperament: t } = ctx;
+  const { mind, perception: p, temperament: t, circadian: c } = ctx;
   const calm = 1 - mind.fear;
   const rested = smoothstep(0.15, 0.4, mind.energy);
+  // Lying still ends when the breath runs out: the fish has to go up for air.
+  const breath = 1 - smoothstep(0.8, 0.95, mind.air);
+  const tapped = smoothstep(1.5, 3, mind.tapPressure);
   switch (name) {
     case 'explore':
-      return 0.4 * rested * calm * (0.7 + 0.6 * t.activity);
+      return clamp(0.4 * rested * calm * (0.7 + 0.6 * t.activity) * c.activity, 0, 1);
     case 'hover':
       return 0.32 * (1 - 0.5 * mind.fear);
     case 'look':
-      return (0.2 + 0.1 * mind.curiosity) * calm;
+      // Something just splashed in: worth turning to see.
+      return (p.glanceSec > 0 ? 0.6 : 0.2 + 0.1 * mind.curiosity) * calm;
     case 'dash':
-      return 0.18 * smoothstep(0.5, 0.8, mind.energy) * calm * (2 * t.activity);
+      return clamp(
+        0.18 * smoothstep(0.5, 0.8, mind.energy) * calm * (2 * t.activity) * c.activity,
+        0,
+        1,
+      );
     case 'rest':
-      return 0.9 * (1 - rested);
+      return clamp(Math.max(0.9 * (1 - rested), 0.65 * loungeUrge(ctx)), 0, 1) * breath;
     case 'watch':
       // Felt only: it slipped behind; keep watching (and turn to see it) for a little less.
       return p.sense === 'none'
@@ -181,7 +136,24 @@ export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): numbe
             calm
         : 0;
     case 'wary':
-      return 0.95 * smoothstep(0.15, 0.55, mind.fear);
+      // A run of taps on the glass sends the fish into hiding rather than standing guard.
+      return 0.95 * smoothstep(0.15, 0.55, mind.fear) * (1 - 0.6 * tapped);
+    case 'surface':
+      return 0.98 * smoothstep(0.55, 0.95, mind.air);
+    case 'eat':
+      return p.food < 0 ? 0 : 0.92 * smoothstep(0.05, 0.25, mind.hunger) * calm;
+    case 'forage':
+      return p.food >= 0
+        ? 0
+        : clamp(
+            0.3 * smoothstep(0.5, 0.95, mind.hunger) * calm * c.activity * (1 - mind.sleepiness),
+            0,
+            1,
+          );
+    case 'sleep':
+      return 0.95 * smoothstep(0.55, 0.85, mind.sleepiness) * breath;
+    case 'hide':
+      return 0.97 * smoothstep(0.2, 0.5, mind.fear) * tapped;
   }
 }
 
@@ -193,13 +165,22 @@ const MAX_TARGET_SLOPE = 0.4;
 const DASH_MIN_RUN = 2.5;
 
 function pickExploreTarget(ctx: BehaviorContext, out: Vec3): void {
-  const { rng, bounds, tuning } = ctx;
+  const { rng, bounds, tuning, mind, decor } = ctx;
   const from = ctx.body.position;
   const bl = tuning.bodyLength;
+  // In the drowsy hour before lights-off, the fish keeps near where it will sleep.
+  const bed = mind.sleepSpot >= 0 ? decor.perches[mind.sleepSpot] : undefined;
+  const homing = bed !== undefined && rng() < mind.sleepiness * 1.5;
   // A few tries for somewhere worth swimming to; the last one is used regardless.
   for (let attempt = 0; attempt < 6; attempt++) {
+    if (homing && bed) {
+      for (const axis of AXES) out[axis] = bed.position[axis] + (rng() * 2 - 1) * 1.5 * bl;
+      clampToComfort(out, bounds, tuning);
+      if (!nearObstacle(decor, out, 0.6 * bl)) break;
+      continue;
+    }
     for (const axis of AXES) out[axis] = (rng() * 2 - 1) * comfortLimit(bounds, axis, tuning);
-    if (distanceVec3(out, from) >= 2.5 * bl) break;
+    if (distanceVec3(out, from) >= 2.5 * bl && !nearObstacle(decor, out, 0.6 * bl)) break;
   }
   const horizontal = Math.hypot(out.x - from.x, out.z - from.z);
   const climb = horizontal * MAX_TARGET_SLOPE;
@@ -239,13 +220,6 @@ function pickDashTarget(ctx: BehaviorContext, out: Vec3): boolean {
     clamp(body.position.z + scratch.z, -limitZ, limitZ),
   );
   return true;
-}
-
-/** Yaw that points from the fish's position at `point`, or `fallback` when directly above/below. */
-function yawToward(point: Readonly<Vec3>, body: Readonly<Kinematics>, fallback: number): number {
-  const dx = point.x - body.position.x;
-  const dz = point.z - body.position.z;
-  return Math.hypot(dx, dz) > 1e-6 ? Math.atan2(-dz, dx) : fallback;
 }
 
 /** Escape headings tried either side of straight away from the threat (rad). */
@@ -297,6 +271,9 @@ export function startBehavior(
   state.yaw = body.yaw;
   state.pitch = 0;
   state.speed = 0;
+  state.spot = -1;
+  state.hold = 0;
+  state.peck = false;
   switch (kind) {
     case 'explore':
       pickExploreTarget(ctx, state.target);
@@ -309,7 +286,10 @@ export function startBehavior(
       break;
     case 'look': {
       const side = rng() < 0.5 ? -1 : 1;
-      state.yaw = wrapAngle(body.yaw + side * (0.8 + rng() * 1.6));
+      state.yaw =
+        p.glanceSec > 0
+          ? yawToward(p.glance, body, body.yaw)
+          : wrapAngle(body.yaw + side * (0.8 + rng() * 1.6));
       state.pitch = (rng() - 0.5) * 0.3;
       forwardOf(state.yaw, state.pitch, scratch);
       const reach = 2 * tuning.bodyLength;
@@ -327,15 +307,22 @@ export function startBehavior(
       state.timeout = 8;
       break;
     case 'rest':
-      setVec3(
-        state.target,
-        body.position.x,
-        -comfortLimit(ctx.bounds, 'y', tuning) * 0.85,
-        body.position.z,
-      );
-      clampToComfort(state.target, ctx.bounds, tuning);
-      state.speed = 0.4;
-      state.timeout = 90;
+      startRest(state, ctx);
+      break;
+    case 'surface':
+      startSurface(state, ctx);
+      break;
+    case 'eat':
+      startEat(state, ctx);
+      break;
+    case 'forage':
+      startForage(state, ctx);
+      break;
+    case 'sleep':
+      startSleep(state, ctx);
+      break;
+    case 'hide':
+      startHide(state, ctx);
       break;
     case 'watch':
       copyVec3(state.target, p.pointer);
@@ -360,7 +347,9 @@ export function startBehavior(
         wrapAngle(yawToward(p.source, body, body.yaw + Math.PI) + Math.PI),
         ctx,
       );
-      state.vigor = STARTLE_VIGOR;
+      // Woken from sleep, the fish only jumps a little.
+      state.vigor = ctx.mind.awokenSec < 0.5 ? DROWSY_STARTLE_VIGOR : STARTLE_VIGOR;
+      state.hold = ctx.mind.awokenSec < 0.5 ? 1 + Math.floor(rng() * 2) : STARTLE_BEATS;
       state.timeout = 6;
       break;
   }
@@ -384,6 +373,7 @@ const STARTLE_AIM = 0.6;
 const STARTLE_FLIP_SEC = 0.6;
 /** Turn vigor of a startle (scales the gait's turn rate and angular acceleration). */
 const STARTLE_VIGOR = 4;
+const DROWSY_STARTLE_VIGOR = 2.5;
 /** Turning back to look at the threat is brisk, but no longer a reflex. */
 const STARTLE_LOOK_VIGOR = 1.5;
 /** A startled fish has faced its threat again once within this (rad). */
@@ -392,11 +382,6 @@ const FACED = 0.15;
 const INVESTIGATE_REACH = 1.2;
 /** Give up on reaching the spot after this long and search from wherever the fish got to. */
 const INVESTIGATE_TRAVEL_SEC = 10;
-/**
- * Bettas rarely swim steeply. Behaviors that follow the pointer keep the nose within this
- * (rad, about 10 degrees) and pick spots they can reach at that slope.
- */
-const ATTEND_PITCH = 0.18;
 const SEARCH_SEC = 4;
 const SEARCH_SWEEP = 0.7;
 /** Wary: distance (BL) the fish backs off to from a threat. */
@@ -409,27 +394,8 @@ const STANDOFF_BACK_RATE = 1.5;
 /** Watch keeps the standoff within this band (BL) either side of where it can settle. */
 const STANDOFF_SLACK = 0.35;
 
-const heading = { yaw: 0, pitch: 0 };
-const desired = vec3();
-
-/** Sets `heading` toward `point` and returns the distance to it in BL. */
-function headFor(point: Readonly<Vec3>, body: Readonly<Kinematics>, bl: number): number {
-  setVec3(desired, point.x - body.position.x, point.y - body.position.y, point.z - body.position.z);
-  const distance = normalizeVec3(desired) / bl;
-  headingOf(desired, body.yaw, heading);
-  return distance;
-}
-
-/** Lowers or raises `spot` (in place) so it is reachable from `from` within ATTEND_PITCH. */
-function limitClimb(spot: Vec3, from: Readonly<Vec3>): void {
-  const climb = Math.hypot(spot.x - from.x, spot.z - from.z) * Math.tan(ATTEND_PITCH);
-  spot.y = clamp(spot.y, from.y - climb, from.y + climb);
-}
-
-function nextStage(state: BehaviorState): void {
-  state.stage += 1;
-  state.stageStart = state.elapsed;
-}
+const drive = createDrive();
+const heading = drive.heading;
 
 /** Runs the behavior one tick and fills `out` for the gait and locomotion layers. */
 export function stepBehavior(
@@ -448,12 +414,11 @@ export function stepBehavior(
   let turnFirst = true;
   out.request.burst = false;
   out.request.burstBeats = 0;
-  heading.yaw = body.yaw;
-  heading.pitch = 0;
+  resetDrive(drive, ctx);
 
   switch (state.name) {
     case 'explore': {
-      const distance = headFor(state.target, body, bl);
+      const distance = headFor(heading, state.target, body, bl);
       // Wander: a slowly drifting offset from the straight line (the classic point on a circle
       // ahead of the fish), faded out near the target so arrive can land.
       const fade = clamp(distance / tuning.slowRadius, 0, 1);
@@ -478,7 +443,7 @@ export function stepBehavior(
       break;
     }
     case 'dash': {
-      headFor(state.target, body, bl);
+      headFor(heading, state.target, body, bl);
       if (state.launched && !coasting) state.done = true;
       const aimed = Math.abs(wrapAngle(heading.yaw - body.yaw)) < DASH_AIM;
       if (!state.launched && aimed && (gait.name === 'hover' || gait.name === 'cruise')) {
@@ -491,23 +456,18 @@ export function stepBehavior(
       if (state.elapsed >= state.timeout) state.done = true;
       break;
     }
-    case 'rest': {
-      const distance = headFor(state.target, body, bl);
-      if (state.stage === 0) {
-        wantSpeed = arriveSpeed(distance, state.speed, tuning);
-        moving = true;
-        if (distance < tuning.arriveRadius * 1.5) {
-          nextStage(state);
-          state.yaw = body.yaw;
-        }
-      } else {
-        heading.yaw =
-          state.yaw + noise(timeSec * HOVER_DRIFT_RATE, LANE_HOVER_YAW) * HOVER_DRIFT_YAW;
-        heading.pitch = 0;
-      }
-      if (mind.energy >= 0.9 || state.elapsed >= state.timeout) state.done = true;
+    case 'rest':
+    case 'surface':
+    case 'eat':
+    case 'forage':
+    case 'sleep':
+    case 'hide':
+      stepHabit(state, ctx);
+      wantSpeed = drive.wantSpeed;
+      moving = drive.moving;
+      reverse = drive.reverse;
+      turnFirst = drive.turnFirst;
       break;
-    }
     case 'watch': {
       copyVec3(state.target, p.sense === 'seen' ? p.pointer : p.lastKnown);
       // Gentle motion lets the fish edge closer; rough motion pushes it back (and scares it).
@@ -517,7 +477,7 @@ export function stepBehavior(
       else if (p.pointerSpeed < GENTLE_SPEED) state.standoff -= STANDOFF_CLOSE_RATE * dtSec;
       state.standoff = clamp(state.standoff, near, far);
 
-      const distance = headFor(state.target, body, bl);
+      const distance = headFor(heading, state.target, body, bl);
       // Where to hover: on the line to the pointer at the standoff, kept off the glass.
       const along = Math.max(distance - state.standoff, 0) * bl;
       setVec3(
@@ -530,7 +490,7 @@ export function stepBehavior(
       limitClimb(scratch, body.position);
       const toSpot = distanceVec3(scratch, body.position) / bl;
       if (distance > state.standoff + STANDOFF_SLACK && toSpot > tuning.arriveRadius) {
-        headFor(scratch, body, bl);
+        headFor(heading, scratch, body, bl);
         wantSpeed = arriveSpeed(toSpot, 0.7, tuning);
         moving = true;
       } else if (distance < state.standoff - STANDOFF_SLACK) {
@@ -544,7 +504,7 @@ export function stepBehavior(
     }
     case 'investigate': {
       if (state.stage === 0) {
-        const distance = headFor(state.target, body, bl);
+        const distance = headFor(heading, state.target, body, bl);
         const along = Math.max(distance - INVESTIGATE_REACH, 0) * bl;
         setVec3(
           scratch,
@@ -554,7 +514,7 @@ export function stepBehavior(
         );
         clampToComfort(scratch, ctx.bounds, tuning);
         limitClimb(scratch, body.position);
-        const toSpot = headFor(scratch, body, bl);
+        const toSpot = headFor(heading, scratch, body, bl);
         heading.pitch = clamp(heading.pitch, -ATTEND_PITCH, ATTEND_PITCH);
         wantSpeed = arriveSpeed(toSpot, state.speed, tuning);
         moving = true;
@@ -576,7 +536,7 @@ export function stepBehavior(
     }
     case 'wary': {
       if (p.lastKnownConfidence > 0) copyVec3(state.target, p.lastKnown);
-      const distance = headFor(state.target, body, bl);
+      const distance = headFor(heading, state.target, body, bl);
       heading.pitch = clamp(heading.pitch, -ATTEND_PITCH, ATTEND_PITCH);
       if (distance < WARY_DISTANCE) reverse = clamp((WARY_DISTANCE - distance) / 2, 0.3, 1);
       turnFirst = false;
@@ -599,7 +559,7 @@ export function stepBehavior(
         heading.pitch = 0;
         if (!state.launched) {
           out.request.burst = true;
-          out.request.burstBeats = STARTLE_BEATS;
+          out.request.burstBeats = state.hold;
           state.launched = true;
         } else if (!coasting) {
           nextStage(state);
@@ -619,7 +579,7 @@ export function stepBehavior(
     }
   }
 
-  // A coasting fish still needs to miss the walls, whatever the behavior wants.
+  // A coasting fish still needs to miss the walls (and the decor), whatever the behavior wants.
   wantSpeed = keepClear(
     heading,
     wantSpeed,
@@ -628,6 +588,7 @@ export function stepBehavior(
     body,
     ctx.bounds,
     tuning,
+    drive.options,
   );
 
   out.desiredYaw = heading.yaw;
@@ -640,4 +601,36 @@ export function stepBehavior(
   out.vigor = state.vigor;
   out.reverse = safeReverse(reverse, body, ctx.bounds, tuning);
   out.request.speed = wantSpeed;
+  out.request.calm = drive.slump;
+  out.pitchLimit = drive.pitchLimit;
+  out.skinTop = drive.skinTop;
+  out.skinBottom = drive.skinBottom;
+  out.anchorPull = drive.anchorPull;
+  copyVec3(out.anchor, drive.anchor);
+  out.slump = drive.slump;
+}
+
+function stepHabit(state: BehaviorState, ctx: BehaviorContext): void {
+  switch (state.name) {
+    case 'rest':
+      stepRest(state, ctx, drive);
+      break;
+    case 'surface':
+      stepSurface(state, ctx, drive);
+      break;
+    case 'eat':
+      stepEat(state, ctx, drive);
+      break;
+    case 'forage':
+      stepForage(state, ctx, drive);
+      break;
+    case 'sleep':
+      stepSleep(state, ctx, drive);
+      break;
+    case 'hide':
+      stepHide(state, ctx, drive);
+      break;
+    default:
+      break;
+  }
 }

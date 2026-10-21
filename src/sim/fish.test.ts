@@ -16,8 +16,13 @@ interface Run {
   longestBurstSec: number;
   maxSpeedBl: number;
   maxYawRate: number;
+  /** Steepest pitch outside the behaviors that rise to the surface (or dip to the sand). */
   maxPitch: number;
+  maxClimbPitch: number;
 }
+
+/** Rising for air or a pellet, or picking at the sand, tilts further than ordinary swimming. */
+const CLIMBING: readonly BehaviorName[] = ['surface', 'eat', 'forage'];
 
 function simulate(seed: number, ticks: number): Run {
   const world = createWorld(seed);
@@ -30,8 +35,12 @@ function simulate(seed: number, ticks: number): Run {
     maxSpeedBl: 0,
     maxYawRate: 0,
     maxPitch: 0,
+    maxClimbPitch: 0,
   };
+  const tuning = world.tuning;
   let previous = world.fish.gait.name;
+  let previousBehavior = world.fish.behavior.name;
+  let easing = false;
   let burstSec = 0;
   for (let i = 0; i < ticks; i++) {
     stepWorld(world, DT, { pointer: null, pointerTravel: 0 });
@@ -47,7 +56,13 @@ function simulate(seed: number, ticks: number): Run {
     previous = gait.name;
     run.maxSpeedBl = Math.max(run.maxSpeedBl, speedOf(body) / bl);
     run.maxYawRate = Math.max(run.maxYawRate, Math.abs(body.yawRate));
-    run.maxPitch = Math.max(run.maxPitch, Math.abs(body.pitch));
+    // A climb's tilt eases off over a few ticks after the behavior ends.
+    const climbing = CLIMBING.includes(behavior.name) || CLIMBING.includes(previousBehavior);
+    if (climbing) run.maxClimbPitch = Math.max(run.maxClimbPitch, Math.abs(body.pitch));
+    else if (Math.abs(body.pitch) <= tuning.maxPitch + 1e-9 || !easing)
+      run.maxPitch = Math.max(run.maxPitch, Math.abs(body.pitch));
+    easing = climbing || (easing && Math.abs(body.pitch) > tuning.maxPitch);
+    previousBehavior = behavior.name;
   }
   return run;
 }
@@ -93,6 +108,7 @@ describe('fish over ten minutes', () => {
       expect(run.maxSpeedBl).toBeGreaterThan(2.5);
       expect(run.maxYawRate).toBeLessThanOrEqual(maxTurnRate + 1e-9);
       expect(run.maxPitch).toBeLessThanOrEqual(tuning.maxPitch + 1e-9);
+      expect(run.maxClimbPitch).toBeLessThanOrEqual(0.85 + 1e-9);
     }
   });
 });

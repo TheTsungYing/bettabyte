@@ -96,6 +96,7 @@ function softmax(
 }
 
 const picks = perBehavior(0);
+const contenders = perBehavior(0);
 
 function sample(
   probabilities: Readonly<Record<ScoredBehavior, number>>,
@@ -199,8 +200,15 @@ export function stepBrain(
       for (const name of SCORED_BEHAVIORS) {
         if (name !== state.name && brain.scores[name] > rival) rival = brain.scores[name];
       }
-      if (rival > current + mt.switchMargin) {
-        const next = sample(brain.chances, ctx.rng());
+      const bar = current + mt.switchMargin;
+      if (rival > bar) {
+        // Only what actually beats the current behavior is in the draw: a frightened fish that
+        // decides to stop watching should not, by a long-shot roll, settle on hovering instead.
+        for (const name of SCORED_BEHAVIORS) {
+          contenders[name] = brain.scores[name] > bar ? brain.scores[name] : 0;
+        }
+        softmax(contenders, state.name, null, 1, mt.temperature, picks);
+        const next = sample(picks, ctx.rng());
         if (next !== state.name) switchTo(brain, state, next, sensed ? 'sensed' : 'better', ctx);
       }
     }
