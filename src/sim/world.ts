@@ -146,6 +146,8 @@ export function createWorld(seed: number, options: WorldOptions = {}): World {
   const utcOffsetMin = options.utcOffsetMin ?? DEFAULT_UTC_OFFSET_MIN;
   const daylight = createDaylight();
   stepDaylight(daylight, schedule, clockSec, utcOffsetMin, 0, true);
+  // Moving into a tank is unsettling: no nest for the first hour (a saved memory replaces this).
+  fish.memory.lastScareClock = clockSec;
   return {
     seed,
     bounds,

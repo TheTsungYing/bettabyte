@@ -266,4 +266,16 @@ describe('a fresh fish', () => {
     expect(m.lastAteClock).toBe(NEVER);
     expect(hasNest(world.nest)).toBe(false);
   });
+
+  it('settles in for an hour before it builds a nest, even fed and left in peace', () => {
+    const world = fish(13, MIDNIGHT + 9 * HOUR);
+    world.fish.memory.trust = 0.7;
+    world.fish.memory.lastAteClock = world.clockSec;
+    world.fish.mind.hunger = 0.2;
+    // Ease comes back over the last quarter of the hour.
+    run(world, 44 * 60, () => {
+      expect(world.fish.behavior.name).not.toBe('nest');
+      return NO_POINTER;
+    });
+  });
 });
