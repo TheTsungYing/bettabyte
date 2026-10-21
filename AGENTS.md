@@ -51,6 +51,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 | 效能 | `docs/pitfalls/performance.md` | 量 CPU／RAM／GPU、判斷新效果是否符合資源目標、調整幀率或解析度時 |
 | Three.js | `docs/pitfalls/threejs.md` | 寫 shader 注入或自訂 shader、調整顏色、霧或半透明物件時 |
 | 工具鏈 | `docs/pitfalls/toolchain.md` | 升級或新增 TS／Vite／Vitest／Biome，或調整 tsconfig、biome.json 時 |
+| Blender | `docs/pitfalls/blender.md` | 改 `scripts/blender/` 的建模腳本、重新匯出魚模型，或透過 Blender MCP 操作 Blender 時 |
 | 格式說明 | `docs/pitfalls/README.md` | 新增雷區時 |
 
 ## 標準改動流程

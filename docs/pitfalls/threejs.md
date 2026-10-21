@@ -29,5 +29,12 @@
 
 - **症狀**：魚鰭彎曲處出現明暗交界的直線；draw calls 比 mesh 數多。
 - **原因**：`transparent` 加 `side: DoubleSide` 時，three 先畫背面再畫正面。曲面上朝向相機的部分和背向的部分分在兩次繪製，光照法線也相反。
-- **正確做法**：魚鰭用一個 mesh，`depthWrite: false`，固定的繪製順序（胸鰭、腹鰭、臀鰭、背鰭、尾鰭）；會和尾鰭重疊的背鰭、臀鰭，在前後端讓 alpha 淡出，避免在尾鰭上畫出硬邊。
+- **正確做法**：魚鰭用一個 mesh，`depthWrite: false`，固定的繪製順序：尾鰭、臀鰭、背鰭、腹鰭、胸鰭（`model.ts` 的 `FIN_ORDER`）。背鰭和臀鰭的後葉蓋在尾鰭上，要後畫；紅色鰭緣幾乎不透明，順序不固定的話重疊處會閃。
 - **驗證**：瀏覽器預覽目視確認。
+
+## GLTFLoader 會拿掉物件名稱裡的點
+
+- **症狀**：用 `getObjectByName('fin.caudal')` 找不到物件。
+- **原因**：`GLTFLoader` 用 `PropertyBinding.sanitizeNodeName` 處理名稱，會刪掉 `.`、`:`、`/`、`[`、`]`，`fin.caudal` 變成 `fincaudal`。原本的名稱放在節點的 `userData.name`。有多個 primitive 的節點（例如帶第二個材質的 `body`）會載成 `Group`，底下的 `Mesh` 自己沒有 `userData.name`，要往上找。
+- **正確做法**：一律讀 `userData.name`，沿著父節點往上找（`model.ts` 的 `partName`）。
+- **驗證**：讀 three 0.186.1 的 `GLTFLoader.js`（`createUniqueName`、`loadNode` 設定 `userData.name` 的地方）；`model.test.ts` 用同樣形狀的場景測試。

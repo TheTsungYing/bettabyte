@@ -26,10 +26,17 @@
 - **症狀**：`constructor(private readonly size: number) {}` 在 typecheck 時報 TS1294。
 - **原因**：`tsconfig.base.json` 開了 `erasableSyntaxOnly`，只允許能直接刪掉的型別語法；參數屬性會產生執行期程式碼。
 - **正確做法**：宣告欄位，在建構子裡指派。
-- **驗證**：實作 `src/render/fish/geometry.ts` 時遇到（2026-10）。
+- **驗證**：實作舊版程式產生的魚幾何時遇到（2026-10）。
 
 ## Biome 2.5 的設定寫法
 
 - `linter.rules.preset: "recommended"` 取代了已棄用的 `recommended: true`。
 - `noRestrictedImports` 預設只是警告，這裡刻意設成 `error`，sim 的邊界才擋得住。
 - `.claude/` 不受 Biome 檢查，避免設定檔的格式問題讓 lint 失敗。
+
+## 在 `.claude/worktrees/` 裡跑 `npm run lint`，Biome 一個檔案都不檢查
+
+- **症狀**：在 worktree 裡執行 `npm run lint`，回報 "No files were processed in the specified paths"，exit code 1。
+- **原因**：worktree 的路徑在 `.claude/worktrees/<名稱>` 底下，`biome.json` 排除 `**/.claude` 的規則連整個 worktree 都排除了；加上 `--vcs-use-ignore-file=false` 也一樣。
+- **正確做法**：在 worktree 裡改用一份拿掉這條排除規則的設定副本：把 `biome.json` 複製到暫存資料夾，把 `"!**/.claude"` 改成 `"!**/.claude/*.json"`，再執行 `npx biome check --config-path <暫存資料夾> --vcs-use-ignore-file=false src scripts`。合併回主資料夾後，照常用 `npm run lint`。
+- **驗證**：`feat/fish-model` worktree，Biome 2.5.15（2026-10-21）；用設定副本檢查了 77 個檔案。

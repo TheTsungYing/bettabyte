@@ -87,7 +87,7 @@ blender --background --factory-startup --python scripts/blender/build_betta.py -
 
 | 檔案 | 改動 |
 |---|---|
-| `src/render/fish/model.ts`（新） | 用 GLTFLoader 載入 `betta.glb`（three 套件內附，不是新的相依套件）。先讀出各物件原點（胸鰭、鰓蓋的轉軸）和鰓蓋 extras 的 `hinge_axis`，再把每個物件的變換烘進頂點。依物件名稱產生 `aFin` = (`_fin`, 種類, 左右)：魚身、眼睛是 0，長鰭是 1，胸鰭是 2，鰓蓋 3、鰓膜 4（先保留給展鰭，平常跟魚身一起動）；鰓蓋、鰓膜另帶 `_flare`。依材質合併成魚身、眼睛、魚鰭三個 mesh，維持 3 個 draw call；鰓蓋要雙面繪製。合併魚鰭時索引順序固定為尾鰭、臀鰭、背鰭、腹鰭、胸鰭：魚鰭關閉 depthWrite，同一個 mesh 內照索引順序畫；背鰭和臀鰭的後葉蓋在尾鰭上，要後畫；紅色鰭緣幾乎不透明，重疊處看起來取決於誰後畫，順序不固定的話會閃。魚身尾端蓋住尾鰭根部的那一小段用第二個材質 `betta.fin.root`（魚鰭貼圖、不透明，UV 對齊尾鰭的鰭條），變形時跟魚身一起動；在魚身 mesh 用 material array 畫成第二個 group，多一個 draw call。注意 `body` 因此匯出成兩個 primitive，GLTFLoader 會載成一個 Group 底下兩個 Mesh；讀取、烘焙變換和合併時都要走訪兩個子物件，不能當成單一 Mesh |
+| `src/render/fish/model.ts`（新） | 用 GLTFLoader 載入 `betta.glb`（three 套件內附，不是新的相依套件）。先讀出各物件原點（胸鰭、鰓蓋的轉軸）和鰓蓋 extras 的 `hinge_axis`，再把每個物件的變換烘進頂點。依物件名稱產生 `aFin` = (`_fin`, 種類, 左右)：魚身、眼睛是 0，長鰭是 1，胸鰭是 2，腹鰭 3，鰓蓋 4、鰓膜 5（先保留給展鰭，平常跟魚身一起動）；鰓蓋、鰓膜另帶 `_flare`。依材質合併成魚身、眼睛、魚鰭三個 mesh，維持 3 個 draw call；鰓蓋要雙面繪製。合併魚鰭時索引順序固定為尾鰭、臀鰭、背鰭、腹鰭、胸鰭：魚鰭關閉 depthWrite，同一個 mesh 內照索引順序畫；背鰭和臀鰭的後葉蓋在尾鰭上，要後畫；紅色鰭緣幾乎不透明，重疊處看起來取決於誰後畫，順序不固定的話會閃。魚身尾端蓋住尾鰭根部的那一小段用第二個材質 `betta.fin.root`（魚鰭貼圖、不透明，UV 對齊尾鰭的鰭條），變形時跟魚身一起動；在魚身 mesh 用 material array 畫成第二個 group，多一個 draw call。注意 `body` 因此匯出成兩個 primitive，GLTFLoader 會載成一個 Group 底下兩個 Mesh；讀取、烘焙變換和合併時都要走訪兩個子物件，不能當成單一 Mesh |
 | `src/render/fish/deform.ts` | 胸鰭的轉軸改從模型的 `fin.pectoral.*` 原點讀取，不再由外觀參數計算 |
 | 材質（`fish-view.ts`） | 檢查點 3 審查後的建議：虹彩只用在鱗片，遮罩放在 ORM 貼圖的 R 通道（貼圖沒有遮蔽資料）；厚度範圍不要掃到洋紅，強度 0.5 以下。魚鰭的 sheen 不要用粉紅色（疊在藍色上會變紫），改用鰭的顏色貼圖或低強度中性色。眼睛和鰓膜另用材質（眼睛加 clearcoat，沒有虹彩和金屬感），反正它們本來就是獨立 mesh。魚鰭背光要有透光感（在 shader 加背光項）。魚鰭的鏡面反光強度減半（`.glb` 帶 KHR_materials_specular 0.25；自建材質時 `specularIntensity` 約 0.5），否則鰭面像蒙一層白霧。貼圖包覆：魚鰭 S 方向 Repeat、T 方向 Clamp；魚身兩個方向都 Clamp。魚鰭貼圖的 anisotropy 取 min(8, 硬體上限)，鰭條斜看才不會糊掉；鰭條對比高、又是週期圖樣，要在游動中確認不會閃爍。色調映射要確認不會把飽和的藍推向紫色（比較 ACES 和 Neutral） |
 | `src/render/fish/fish-view.ts` | 改用載入的模型。材質換成自己的 `MeshPhysicalMaterial`，沿用 `.glb` 的貼圖：魚身加上虹彩，魚鰭加上 sheen 並關閉 depthWrite，延續現在的做法。平常的收攏量從 0 改成約 85% 張開 |
@@ -135,3 +135,9 @@ Blender 階段在第 8 輪審查達到停止條件（九項全部 ≥ 7、沒有
   - 魚身尾端蓋片改用魚鰭貼圖的第二個材質，鰭條和尾鰭一對一接上。
   - 尾鰭肉質根部的 `_fin` 維持接近 0，甩尾時根部跟著尾柄動。
   - 魚鰭貼圖的雜訊改成隨貼圖週期重複，去掉每 16 根鰭條一次的接縫。
+- 接進桌布（2026-10-21）：
+  - `model.ts` 載入 `.glb`、烘焙變換、產生 `aFin`，合併成魚身、眼睛、魚鰭三個 mesh；鰓蓋 `aFin` 種類是 4、鰓膜 5，因為腹鰭已經用了 3。
+  - 不匯出切線：變形 shader 只轉法線，three 改用逐像素推算的切線。
+  - 瀏覽器預覽（1920×1080、Intel UHD 770）：魚約 160 px 長；19 個 draw call（舊的魚 18）、約 3.2 萬個三角形、6 張貼圖；每幀工作 0.61 ms（最大 0.90）。游動、轉彎時身體和鰭跟著彎，沒有破面。
+  - 頭部在桌布的光線下比 Blender 算圖暗，遠看接近黑色，留給主人驗收時判斷。
+  - 還沒做：Lively 資源量測和合併回 `main`，等 `feat/personality-learning` 完成後再做。
