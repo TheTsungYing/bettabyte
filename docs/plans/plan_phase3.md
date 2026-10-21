@@ -248,4 +248,4 @@
 - **開關燈的漸變**：照 Q3「前後各約 30 分鐘」，從設定時刻前 30 分鐘到後 30 分鐘，共 1 小時。
 - **除錯工具**：新增 `?at=HH:MM`，以及 `?debug` 時的 `window.bettabyteDebug`（`run(秒數)`、`clean()`）。瀏覽器窗格被隱藏時 rAF 不跑，只能這樣快轉來看趴葉、睡覺。
 - **Lively 實測**：新屬性在載入時都收到了，`setprop` 改模式、改時刻、按餵食按鈕也都收到；結論寫在 [pitfalls/lively.md](../pitfalls/lively.md)。第一次要量資源時，主螢幕有最大化的視窗，桌布一直暫停；桌面空出來後重量。在 Lively 裡實際點擊餵食、敲玻璃，以及從其他程式切回桌面的第一下點擊，還沒有實測。
-- **量測**（閒置，1080p，Intel UHD 770）：白天 30fps 時 CPU 0.99%、GPU 11.1%；夜裡睡著（20fps）時 CPU 0.76%、GPU 6.4%；暫停時 CPU 0.02%、GPU 0%。白天的 GPU 比階段 2 多約 1.6 個百分點，主要來自半透明的水面。細節見 [pitfalls/performance.md](../pitfalls/performance.md#階段-3習性與互動)。
+- **量測**（閒置，1080p，Intel UHD 770）：白天 30fps 時 CPU 0.99%、GPU 11.1%；夜裡睡著（20fps）時 CPU 0.76%、GPU 6.4%；暫停時 CPU 0.02%、GPU 0%。白天的 GPU 比階段 2 多約 1.6 個百分點，主要來自半透明的水面；主人表示 11% 可以接受，不縮小水面。細節見 [pitfalls/performance.md](../pitfalls/performance.md#階段-3習性與互動)。
