@@ -328,7 +328,7 @@ Claude 決定的技術事項（理由見各節）：
 - **一週快轉測試**：`src/sim/week-gentle.test.ts` 和 `week-rough.test.ts` 各約 30 秒，平行執行，整個測試約 33 秒。
 - **新魚要先適應一小時**：Lively 實測時，剛認識的魚第一次吃飽就馬上開始蓋巢。建立世界時把「上次被嚇的時間」設為現在，所以新放進缸裡的魚（或沒有存檔的魚）要過約一小時才會蓋；讀回的存檔會取代這個值。
 - **Lively 實測**（2026-10-21）：
-  - 新版覆蓋 `Library\wallpapersettabyte`，刪掉屬性副本後重新套用：Lively 重建的副本裡有 `memoryNote` 這個 label，頁面沒有收到它。
+  - 新版覆蓋 `Library\wallpapers\bettabyte`，刪掉屬性副本後重新套用：Lively 重建的副本裡有 `memoryNote` 這個 label，頁面沒有收到它。
   - 磁碟暫存關閉：按餵食按鈕讓信任到 0.09，存檔後重新套用桌布，記憶回到「從頭開始」，天性不變。
   - 經主人同意，在 Lively 關閉時把 `Settings.json` 的 `CefDiskCache` 改成 `true`。同樣餵食、存檔後重啟 Lively，信任、飢餓、泡泡巢都讀回；最後不到一分鐘的變化沒存到（Lively 直接結束 player）。之後維持開啟。
   - 3 分鐘沒動靜後，除錯面板顯示 20.0 fps。資源見 [pitfalls/performance.md](../pitfalls/performance.md#階段-4個性與學習)：白天 30fps 時 GPU 10.4%（有完整泡泡巢 11.4%），沒動靜時 6.2%，暫停時 0%。
