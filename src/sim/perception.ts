@@ -30,6 +30,8 @@ export interface Perception {
   absentSec: number;
   /** Present again this tick after a long absence. */
   returned: boolean;
+  /** How long the pointer had been away when it last came back (s). */
+  awaySec: number;
   /** Angle (rad) between the fish's forward and the pointer; distance (BL) to it. */
   angle: number;
   distance: number;
@@ -65,9 +67,15 @@ export interface Perception {
   food: number;
   /** Distance (BL) from the mouth to that pellet. */
   foodDistance: number;
-  /** Something splashed in (a pellet): where, and how many more seconds it is worth a glance. */
+  /**
+   * Something worth a glance (a pellet splashing in, a tap on the glass, a corner the fish has
+   * not seen lately): where, for how many more seconds, and how interesting (0-1).
+   */
   glance: Vec3;
   glanceSec: number;
+  glanceStrength: number;
+  /** Alarm of this tick's taps on the glass after habituation, 0-1 (the startle tiers use it). */
+  tapAlarm: number;
 }
 
 /**
@@ -87,6 +95,7 @@ export function createPerception(): Perception {
     present: false,
     absentSec: LONG_AGO,
     returned: false,
+    awaySec: 0,
     angle: Math.PI,
     distance: FAR,
     inView: false,
@@ -106,6 +115,8 @@ export function createPerception(): Perception {
     foodDistance: FAR,
     glance: vec3(),
     glanceSec: 0,
+    glanceStrength: 0,
+    tapAlarm: 0,
   };
 }
 
@@ -139,6 +150,7 @@ export function stepPerception(
   asleep = false,
 ): void {
   p.tapped = false;
+  p.tapAlarm = 0;
   p.glanceSec = Math.max(p.glanceSec - dtSec, 0);
   const bl = tuning.bodyLength;
   p.hasPointer = input.pointer !== null;
@@ -152,6 +164,7 @@ export function stepPerception(
   const wasPresent = p.present;
   p.present = p.hasPointer && p.stillSec < mt.stillTimeout;
   p.returned = p.present && !wasPresent && p.absentSec >= mt.noveltyReturnAfter;
+  if (p.present && !wasPresent) p.awaySec = p.absentSec;
   p.absentSec = p.present ? 0 : p.absentSec + dtSec;
 
   const distanceBefore = p.distance;
@@ -233,10 +246,17 @@ export function stepPerception(
   }
 }
 
+/** How alarming a tap at `distance` (BL) is before habituation: fully within the reach. */
+export function tapAlarmAt(distance: number, mt: Readonly<MindTuning>): number {
+  return 1 - smoothstep(mt.tapStartleReach - 0.5, mt.tapStartleReach + 0.5, distance);
+}
+
 /**
  * A tap on the glass at `point`: close by it is alarming (this tick's stimulus, which may
- * startle); farther off it only tells the fish roughly where something happened, like the
- * lateral line would. Taps are heard asleep or awake; the caller decides what waking means.
+ * startle), scaled by how used to taps the fish is (`sensitivity`); farther off it only tells
+ * the fish roughly where something happened, like the lateral line would. Either way the fish
+ * turns to look. Taps are heard asleep or awake; the caller decides what waking means. Returns
+ * the alarm before habituation.
  */
 export function noticeTap(
   p: Perception,
@@ -244,25 +264,31 @@ export function noticeTap(
   body: Readonly<Kinematics>,
   tuning: FishTuning,
   mt: Readonly<MindTuning>,
-): void {
+  sensitivity = 1,
+): number {
   const bl = tuning.bodyLength;
   const distance =
     Math.hypot(point.x - body.position.x, point.y - body.position.y, point.z - body.position.z) /
     bl;
   p.tapped = true;
   p.tapDistance = Math.min(p.tapDistance, distance);
-  // Fully alarming within the reach, fading out over the next body length.
-  const alarm = 1 - smoothstep(mt.tapStartleReach - 0.5, mt.tapStartleReach + 0.5, distance);
+  const raw = tapAlarmAt(distance, mt);
+  const alarm = raw * sensitivity;
+  p.tapAlarm = Math.max(p.tapAlarm, alarm);
   p.stimulus = Math.max(p.stimulus, alarm);
   copyVec3(p.source, point);
   copyVec3(p.lastKnown, point);
   p.lastKnownConfidence = Math.max(p.lastKnownConfidence, FELT_CONFIDENCE);
+  noticeGlance(p, point, 1);
+  return raw;
 }
 
-/** Something splashed in at `point` (a pellet): worth a glance for a couple of seconds. */
-export function noticeSplash(p: Perception, point: Readonly<Vec3>): void {
+/** Something at `point` is worth a glance for a couple of seconds, at `strength` (0-1). */
+export function noticeGlance(p: Perception, point: Readonly<Vec3>, strength: number): void {
+  if (p.glanceSec > 0 && strength < p.glanceStrength) return;
   copyVec3(p.glance, point);
   p.glanceSec = GLANCE_SEC;
+  p.glanceStrength = strength;
 }
 
 const GLANCE_SEC = 2;

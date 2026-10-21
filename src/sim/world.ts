@@ -12,10 +12,12 @@ import { createFish, type Fish, stepFish } from './fish';
 import { clearFood, createFood, dropFood, type FoodState, type FoodWorld, stepFood } from './food';
 import type { Solids, TankBounds } from './locomotion';
 import { clamp } from './math';
+import { catchUpMemory, cellAt, markPlace, recordFeeding, resetMemory } from './memory';
 import { catchUpMind } from './mind';
+import { createNest, type Nest, resetNest, stepNest } from './nest';
 import { forgetLastKnown, type PointerStimulus } from './perception';
 import { createRng, type Rng } from './rng';
-import { DEFAULT_TEMPERAMENT, type Temperament } from './temperament';
+import { type Temperament, temperamentFromSeed } from './temperament';
 import {
   DEFAULT_FISH_TUNING,
   DEFAULT_MIND_TUNING,
@@ -69,6 +71,7 @@ export interface World {
   readonly solids: Solids;
   /** Where pellets float, sink and settle. */
   readonly foodPlace: FoodWorld;
+  readonly nest: Nest;
   tick: number;
   timeSec: number;
   /** Length of the latest step; renderers need it to interpolate with velocities. */
@@ -98,6 +101,7 @@ export interface WorldView {
   readonly decor: Decor;
   readonly food: DeepReadonly<FoodState>;
   readonly daylight: DeepReadonly<Daylight>;
+  readonly nest: Readonly<Nest>;
   readonly events: Pick<EventLog, 'events' | 'latest'>;
   readonly lastGapSec: number;
   readonly lastClick: ClickKind;
@@ -116,6 +120,8 @@ export interface WorldOptions {
   readonly clockSec?: number;
   readonly utcOffsetMin?: number;
   readonly schedule?: Partial<LightSchedule>;
+  /** Inborn personality; by default derived from the seed. */
+  readonly temperament?: Readonly<Temperament>;
 }
 
 /** A jump in the clock bigger than this (s) is a gap to catch up on, not a step. */
@@ -132,7 +138,7 @@ export function createWorld(seed: number, options: WorldOptions = {}): World {
   const rng = createRng(seed);
   const noise = createNoise2D(rng);
   const mindTuning = { ...DEFAULT_MIND_TUNING };
-  const temperament = { ...DEFAULT_TEMPERAMENT };
+  const temperament = { ...(options.temperament ?? temperamentFromSeed(seed)) };
   const schedule = { ...DEFAULT_LIGHT_SCHEDULE, ...options.schedule };
   const decor = createDecor(bounds, tuning);
   const fish = createFish({ rng, bounds, tuning });
@@ -160,6 +166,7 @@ export function createWorld(seed: number, options: WorldOptions = {}): World {
       halfWidth: bounds.halfWidth - 0.05,
       halfDepth: bounds.halfDepth - 0.05,
     },
+    nest: createNest(decor, bounds, tuning),
     tick: 0,
     timeSec: 0,
     dtSec: 0,
@@ -181,25 +188,42 @@ const fishInput = {
   splash: null as Readonly<Vec3> | null,
 };
 
-/** Drops a pinch of pellets at (x, z); returns whether any fit. */
-function feed(world: World, x: number, z: number, place: FoodWorld): boolean {
+/** Pellets landing are a good thing in that part of the tank (see GLOSSARY: place memory). */
+const FEED_PLACE = 1;
+
+/**
+ * Drops a pinch of pellets at (x, z); returns whether any fit. The fish remembers when it was
+ * fed, and where too when the owner chose the spot (`remember`).
+ */
+function feed(world: World, x: number, z: number, place: FoodWorld, remember: boolean): boolean {
   const dropped = dropFood(world.food, x, z, place, world.rng);
   if (dropped === 0) return false;
   world.events.emit('splash', x, world.decor.surfaceY, z);
   fishInput.splash = setVec3(splashAt, x, world.decor.surfaceY, z);
+  const memory = world.fish.memory;
+  recordFeeding(memory, world.clockSec);
+  if (remember) markPlace(memory, cellAt(x, world.decor.surfaceY, world.bounds), FEED_PLACE);
   return true;
 }
 
 /**
- * The wallpaper was paused (or the clock moved) for `gapSec`: needs move on by that much, and
- * whatever was happening in the moment is over.
+ * The wallpaper was paused or switched off (or the clock moved) for `gapSec`: needs and memories
+ * move on by that much, the nest shrinks, and whatever was happening in the moment is over.
  */
-function catchUp(world: World, gapSec: number): void {
+export function catchUp(world: World, gapSec: number): void {
   const { fish } = world;
-  catchUpMind(fish.mind, gapSec, world.mindTuning);
+  catchUpMind(fish.mind, gapSec, world.mindTuning, world.temperament);
+  catchUpMemory(fish.memory, gapSec);
+  stepNest(world.nest, gapSec);
   forgetLastKnown(fish.perception);
   clearFood(world.food);
   world.lastGapSec = gapSec;
+}
+
+/** Back to a fish that has just met its owner: no trust, habits or nest. Its nature stays. */
+export function forgetEverything(world: World): void {
+  resetMemory(world.fish.memory);
+  resetNest(world.nest);
 }
 
 export function stepWorld(world: World, dtSec: number, input: SimInput): void {
@@ -224,7 +248,7 @@ export function stepWorld(world: World, dtSec: number, input: SimInput): void {
   fishInput.splash = null;
   for (const click of input.clicks ?? []) {
     if (click.y >= world.decor.surfaceY - FEED_TOLERANCE * bl) {
-      feed(world, click.x, world.bounds.halfDepth * FEED_DEPTH, place);
+      feed(world, click.x, world.bounds.halfDepth * FEED_DEPTH, place, true);
       world.lastClick = 'feed';
     } else {
       if (fishInput.tapCount < MAX_TAPS) copyVec3(taps[fishInput.tapCount++] as Vec3, click);
@@ -240,10 +264,12 @@ export function stepWorld(world: World, dtSec: number, input: SimInput): void {
       clamp(near, -place.halfWidth, place.halfWidth),
       world.bounds.halfDepth * 0.3,
       place,
+      false,
     );
   }
 
   stepFood(world.food, place, world.noise, world.timeSec, dtSec);
+  stepNest(world.nest, dtSec);
   fishInput.pointer = input.pointer;
   fishInput.pointerTravel = input.pointerTravel;
   stepFish(world.fish, world, fishInput, dtSec);

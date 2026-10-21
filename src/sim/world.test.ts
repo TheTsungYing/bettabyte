@@ -52,16 +52,16 @@ describe('world', () => {
         // surface and the floor (or the hammock, just under it), and the fish lingers there a while after; the
         // side and front glass must still be kept clear.
         const name = world.fish.behavior.name;
-        sinceVertical = ['surface', 'eat', 'forage', 'sleep', 'rest'].includes(name)
+        sinceVertical = ['surface', 'eat', 'forage', 'sleep', 'rest', 'nest'].includes(name)
           ? 0
           : sinceVertical + DT;
         const vertical = sinceVertical < 15 ? Number.POSITIVE_INFINITY : halfHeight - Math.abs(p.y);
-        minClearance = Math.min(
-          minClearance,
-          halfWidth - Math.abs(p.x),
-          vertical,
-          halfDepth - Math.abs(p.z),
-        );
+        // The hammock hangs on the right glass: lying on it (and settling onto it) is meant to
+        // bring the fish close to that glass; the locomotion clamp still holds it at `skin`.
+        const perch = world.decor.perches[world.fish.behavior.spot];
+        const onHammock = (name === 'rest' || name === 'sleep') && perch?.kind === 'hammock';
+        const sideways = onHammock ? Number.POSITIVE_INFINITY : halfWidth - Math.abs(p.x);
+        minClearance = Math.min(minClearance, sideways, vertical, halfDepth - Math.abs(p.z));
         travelled += Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z);
       }
       // The locomotion clamp sits at `skin`; steering alone must keep the fish off it.

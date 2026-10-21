@@ -46,6 +46,8 @@ export interface GaitRequest {
   burstBeats?: number;
   /** Lying still, 0-1: a resting or sleeping fish fans its pectorals slowly and barely moves its tail. */
   calm?: number;
+  /** Worked up, 0-1: a begging fish beats its tail fast and wide while holding its place. */
+  excite?: number;
 }
 
 export function createGaitState(tuning: FishTuning): GaitState {
@@ -135,6 +137,10 @@ function nextGait(
   }
 }
 
+/** Tail beat of a fish begging on the spot: quick and wide, but no thrust. */
+const EXCITED_TAIL_HZ = 2.6;
+const EXCITED_TAIL_AMP = 0.55;
+
 function cruiseThrust(target: number, speed: number, tuning: FishTuning): number {
   // Feed-forward against drag at the target speed, plus a proportional correction.
   const hold = tuning.quadraticDrag * target * target + tuning.linearDrag * target;
@@ -200,6 +206,13 @@ export function stepGait(
     tailAmp *= 1 - 0.7 * calm;
     finHz *= 1 - 0.65 * calm;
     flutter *= 1 - 0.5 * calm;
+  }
+
+  const excite = clamp(request.excite ?? 0, 0, 1);
+  if (excite > 0 && (gait.name === 'hover' || gait.name === 'cruise')) {
+    tailHz += (EXCITED_TAIL_HZ - tailHz) * excite;
+    tailAmp = Math.max(tailAmp, tailAmp + (EXCITED_TAIL_AMP - tailAmp) * excite);
+    flutter = Math.max(flutter, excite);
   }
 
   // A burst snaps in within a beat; everything else eases so the tail never pops.

@@ -7,6 +7,7 @@ import {
   SCORED_BEHAVIORS,
   type ScoredBehavior,
   scoreBehavior,
+  shrinkStartle,
   startBehavior,
   stepBehavior,
 } from './behaviors';
@@ -36,6 +37,8 @@ export interface BrainState {
   chances: Record<ScoredBehavior, number>;
   sinceReview: number;
   sinceStartle: number;
+  /** A startle began this tick: 1 for a full one, FLINCH_SIZE for a flinch, 0 for none. */
+  startled: number;
   /** Newest first. */
   log: DecisionEntry[];
 }
@@ -52,6 +55,7 @@ export function createBrain(): BrainState {
     chances: perBehavior(0),
     sinceReview: 0,
     sinceStartle: 1e9,
+    startled: 0,
     log: [],
   };
 }
@@ -152,10 +156,18 @@ function noRepeat(name: BehaviorName): BehaviorName | null {
   return name === 'look' || name === 'dash' ? name : null;
 }
 
+/** A flinch: how big it is next to a full startle (the jump, the fear it adds, the trust it costs). */
+export const FLINCH_SIZE = 0.35;
+
+/** How strongly `stimulus` hits, after sensitivity, fear and boldness. */
+function strengthOf(stimulus: number, ctx: BrainContext): number {
+  const { mind, mindTuning: mt, temperament } = ctx;
+  return stimulus * mt.startleSensitivity * (1 + mind.fear) * fearScale(temperament);
+}
+
 /** How strongly this tick's stimulus hits, after sensitivity, fear and boldness. */
 export function startleStrength(ctx: BrainContext): number {
-  const { perception: p, mind, mindTuning: mt, temperament } = ctx;
-  return p.stimulus * mt.startleSensitivity * (1 + mind.fear) * fearScale(temperament);
+  return strengthOf(ctx.perception.stimulus, ctx);
 }
 
 /**
@@ -178,15 +190,18 @@ export function stepBrain(
   for (const name of SCORED_BEHAVIORS) brain.scores[name] = scoreBehavior(name, ctx);
   softmax(brain.scores, state.name, null, mt.inertia, mt.temperature, brain.chances);
 
-  const startled =
-    state.name !== 'startle' &&
-    brain.sinceStartle >= mt.startleRefractory &&
-    startleStrength(ctx) >= mt.startleThreshold;
+  const ready = state.name !== 'startle' && brain.sinceStartle >= mt.startleRefractory;
+  const startled = ready && startleStrength(ctx) >= mt.startleThreshold;
+  // A tap the fish is getting used to only makes it flinch; one it is used to, only look.
+  const flinched =
+    ready && !startled && strengthOf(ctx.perception.tapAlarm, ctx) >= mt.flinchThreshold;
+  brain.startled = startled ? 1 : flinched ? FLINCH_SIZE : 0;
 
-  if (startled) {
+  if (startled || flinched) {
     brain.sinceStartle = 0;
-    addStartleFear(ctx.mind, ctx.temperament, mt);
+    addStartleFear(ctx.mind, ctx.temperament, mt, brain.startled);
     switchTo(brain, state, 'startle', 'startle', ctx);
+    if (flinched) shrinkStartle(state, ctx);
   } else if (state.done) {
     softmax(brain.scores, state.name, noRepeat(state.name), 1, mt.temperature, picks);
     switchTo(brain, state, sample(picks, ctx.rng()), 'done', ctx);

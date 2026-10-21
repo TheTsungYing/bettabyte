@@ -17,6 +17,7 @@ function input(perception: Perception, overrides: Partial<MindInput> = {}): Mind
     tuning: M,
     asleep: false,
     circadianSleepiness: 0,
+    roughFearScale: 1,
     ...overrides,
   };
 }

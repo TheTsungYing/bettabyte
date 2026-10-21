@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BehaviorName } from './behaviors';
 import { GAIT_NAMES, type GaitName } from './gait';
 import { speedOf } from './locomotion';
+import { DEFAULT_TEMPERAMENT } from './temperament';
 import { createWorld, stepWorld } from './world';
 
 const DT = 0.1;
@@ -25,7 +26,8 @@ interface Run {
 const CLIMBING: readonly BehaviorName[] = ['surface', 'eat', 'forage'];
 
 function simulate(seed: number, ticks: number): Run {
-  const world = createWorld(seed);
+  // How the body moves, not personality: a middling fish dashes now and then within ten minutes.
+  const world = createWorld(seed, { temperament: DEFAULT_TEMPERAMENT });
   const bl = world.tuning.bodyLength;
   const run: Run = {
     gaitTicks: { hover: 0, cruise: 0, burst: 0, glide: 0 },
@@ -72,10 +74,14 @@ describe('fish over ten minutes', () => {
   const tuning = createWorld(0).tuning;
 
   it('uses all four gaits and every behavior a fish left alone has', () => {
-    const alone: BehaviorName[] = ['explore', 'hover', 'look', 'dash', 'rest'];
+    const alone: BehaviorName[] = ['explore', 'hover', 'look', 'dash'];
     for (const run of runs) {
       for (const gait of GAIT_NAMES) expect(run.gaitTicks[gait]).toBeGreaterThan(0);
       for (const name of alone) expect(run.behaviors.has(name)).toBe(true);
+    }
+    // A lie-down falls due a quarter of an hour in, if the fish has not tired itself out sooner.
+    for (const seed of SEEDS) {
+      expect(simulate(seed, 2 * TEN_MINUTES).behaviors.has('rest')).toBe(true);
     }
   });
 

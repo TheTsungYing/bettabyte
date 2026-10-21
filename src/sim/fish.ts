@@ -1,5 +1,11 @@
 import type { NoiseFunction2D } from 'simplex-noise';
-import { type BehaviorState, createBehavior, createBehaviorOutput } from './behaviors';
+import {
+  type BehaviorName,
+  type BehaviorState,
+  createBehavior,
+  createBehaviorOutput,
+  GENTLE_SPEED,
+} from './behaviors';
 import { type BrainState, createBrain, stepBrain } from './brain';
 import type { Daylight } from './daylight';
 import type { Decor } from './decor';
@@ -26,10 +32,23 @@ import {
   type TankBounds,
 } from './locomotion';
 import { clamp, smoothingFactor, smoothstep, TAU, wrapAngle } from './math';
+import {
+  byTrust,
+  cellAt,
+  createMemory,
+  gainTrust,
+  habituate,
+  loseTrust,
+  type Memory,
+  markPlace,
+  stepMemory,
+  TRUST,
+} from './memory';
 import { createMind, fearScale, type Mind, stepMind, wakeUp } from './mind';
+import type { Nest } from './nest';
 import {
   createPerception,
-  noticeSplash,
+  noticeGlance,
   noticeTap,
   type Perception,
   type PointerStimulus,
@@ -55,6 +74,8 @@ export interface Fish {
   mind: Mind;
   brain: BrainState;
   behavior: BehaviorState;
+  /** What it has learned over days: its owner, habits, places (ADR 0003). */
+  memory: Memory;
   /**
    * Unwrapped yaw of the last ticks, newest first. The renderer bends the body by how the
    * heading changed recently: the tail still points where the head pointed a moment ago.
@@ -81,6 +102,9 @@ export interface FishContext {
   readonly daylight: Readonly<Daylight>;
   readonly events: EventSink;
   readonly solids: Solids;
+  readonly nest: Nest;
+  /** Local wall-clock time (s). */
+  readonly clockSec: number;
 }
 
 /** What reaches the fish this tick besides the pointer: taps on the glass and pellets landing. */
@@ -110,6 +134,7 @@ export function createFish(ctx: Pick<FishContext, 'rng' | 'bounds' | 'tuning'>):
     brain: createBrain(),
     // A short hover to begin with; the brain picks properly once it ends.
     behavior: createBehavior(start, yaw),
+    memory: createMemory(),
     yawHistory: new Array<number>(YAW_HISTORY_LENGTH).fill(yaw),
   };
 }
@@ -134,31 +159,58 @@ const SPLASH_WAKES = 3;
 const WAKING_TAP = 0.7;
 /** Taps add fear fading from full beside the fish to nothing at this distance (BL). */
 const TAP_FEAR_REACH = 8;
+/** Pointer alarm that counts as a flick (habituating once), and where the next one is armed. */
+const FLICK_ALARM = 0.3;
+const FLICK_REARM = 0.15;
+/** Back after this long away (s), the owner gets a greeting from a tame fish, for this long. */
+const GREET_AFTER_SEC = 600;
+const GREET_SEC = 30;
+/** Gentle company counts within this distance (BL) of the pointer. */
+const COMPANY_REACH = 3.5;
+/** Good-place credit per second of gentle company, and per pinch of pellets landing. */
+const COMPANY_PLACE = 1 / 60;
 /** Seconds for the sleeping posture and the night pallor to come and go. */
 const SLUMP_RATE = 0.7;
 const PALLOR_IN_SEC = 30;
 const PALLOR_OUT_SEC = 60;
 
-/** Glass taps and pellets landing: noticed, and maybe enough to wake the fish. */
+/**
+ * The pointer's alarm, glass taps and pellets landing: each softened by how used to it the fish
+ * is (a tame fish also minds the owner's pointer less), and each getting it a little more used to
+ * it. Taps and pellets may wake a sleeper.
+ */
 function feel(fish: Fish, ctx: FishContext, input: Readonly<FishInput>, asleep: boolean): void {
-  const { perception: p, mind, body } = fish;
+  const { perception: p, mind, body, memory: m } = fish;
   const { tuning, mindTuning: mt } = ctx;
+  const flick = p.stimulus;
+  if (flick >= FLICK_ALARM && m.flickArmed) {
+    habituate(m, 'flick', flick);
+    m.flickArmed = false;
+  } else if (flick < FLICK_REARM) {
+    m.flickArmed = true;
+  }
+  p.stimulus = flick * m.habituation.flick * byTrust(m, 1.4, 1, 0.6);
   for (let i = 0; i < input.tapCount; i++) {
     const tap = input.taps[i];
     if (!tap) continue;
-    noticeTap(p, tap, body, tuning, mt);
-    mind.tapPressure += 1;
+    const used = m.habituation.tap;
+    const alarm = noticeTap(p, tap, body, tuning, mt, used);
+    habituate(m, 'tap', alarm);
+    mind.tapPressure += used;
     const proximity = 1 - smoothstep(mt.tapStartleReach - 1, TAP_FEAR_REACH, p.tapDistance);
-    mind.fear = clamp(mind.fear + mt.tapFear * proximity * fearScale(ctx.temperament), 0, 1);
+    const fear = mt.tapFear * proximity * fearScale(ctx.temperament) * used;
+    mind.fear = clamp(mind.fear + fear, 0, 1);
     if (asleep) {
       wakeUp(mind);
-      p.stimulus = Math.max(p.stimulus, WAKING_TAP);
+      p.stimulus = Math.max(p.stimulus, WAKING_TAP * used);
     }
   }
   const splash = input.splash;
   if (!splash) return;
+  const interest = m.habituation.splash;
+  habituate(m, 'splash', 1);
   if (!asleep) {
-    noticeSplash(p, splash);
+    noticeGlance(p, splash, interest);
     return;
   }
   const bl = tuning.bodyLength;
@@ -181,6 +233,31 @@ function settle(body: Kinematics, anchor: Readonly<Vec3>, pull: number, dtSec: n
   body.velocity.x *= 1 - f;
   body.velocity.y *= 1 - f;
   body.velocity.z *= 1 - f;
+}
+
+/**
+ * What this tick taught the fish about its owner: a scare or a run of taps costs trust, gentle
+ * company earns some (and marks the place), rough motion nearby wears it down.
+ */
+function learn(fish: Fish, ctx: FishContext, before: BehaviorName, dtSec: number): void {
+  const { memory: m, perception: p, brain, behavior } = fish;
+  if (brain.startled > 0) {
+    loseTrust(m, TRUST.scare * brain.startled);
+    m.lastScareClock = ctx.clockSec;
+  }
+  if (behavior.name === 'hide' && before !== 'hide') loseTrust(m, TRUST.hide);
+  if (p.roughness > 0) loseTrust(m, TRUST.rough * p.roughness * dtSec);
+  const attending = behavior.name === 'watch' || behavior.name === 'beg';
+  const company =
+    attending &&
+    p.sense === 'seen' &&
+    p.present &&
+    p.pointerSpeed < GENTLE_SPEED &&
+    p.distance < COMPANY_REACH;
+  if (company) {
+    gainTrust(m, TRUST.company * dtSec, ctx.clockSec, ctx.temperament);
+    markPlace(m, cellAt(p.pointer.x, p.pointer.y, ctx.bounds), COMPANY_PLACE * dtSec);
+  }
 }
 
 function recordYaw(fish: Fish): void {
@@ -217,6 +294,10 @@ export function stepFish(
   stepPerception(fish.perception, input, fish.body, tuning, ctx.mindTuning, ctx.rng, dtSec, asleep);
   senseFood(fish.perception, ctx.food.pellets, fish.body, tuning, ctx.mindTuning, asleep);
   feel(fish, ctx, input, asleep);
+  const m = fish.memory;
+  if (fish.perception.returned && fish.perception.awaySec >= GREET_AFTER_SEC) {
+    m.greetSec = GREET_SEC;
+  }
 
   // Tonight's bed is chosen as drowsiness sets in, and forgotten in the morning.
   const circadian = ctx.daylight.circadian;
@@ -238,23 +319,30 @@ export function stepFish(
       tuning: ctx.mindTuning,
       asleep,
       circadianSleepiness: circadian.sleepiness,
+      roughFearScale: byTrust(m, 1.3, 1, 0.7),
     },
     dtSec,
   );
+  const before = fish.behavior.name;
   stepBrain(
     fish.brain,
     fish.behavior,
     {
       ...ctx,
       circadian,
+      light: ctx.daylight.level,
       body: fish.body,
       gait: fish.gait,
       perception: fish.perception,
       mind: fish.mind,
+      memory: m,
     },
     dtSec,
     behaviorOut,
   );
+  learn(fish, ctx, before, dtSec);
+  const p = fish.body.position;
+  stepMemory(m, asleep ? -1 : cellAt(p.x, p.y, ctx.bounds), ctx.clockSec, dtSec);
   stepGait(fish.gait, fish.pose, behaviorOut.request, speed, tuning, ctx.rng, dtSec);
 
   command.desiredYaw = behaviorOut.desiredYaw;

@@ -174,6 +174,8 @@ export interface MindTuning {
   startleReach: number;
   /** Stimulus x sensitivity needed to startle, and the pause after a startle before another. */
   startleThreshold: number;
+  /** A tap below the startle threshold but above this makes the fish flinch. */
+  flinchThreshold: number;
   startleRefractory: number;
   /** Debug slider: multiplier on how easily the fish startles. */
   startleSensitivity: number;
@@ -254,6 +256,7 @@ export const DEFAULT_MIND_TUNING: Readonly<MindTuning> = {
   roughSpeedMin: 5,
   roughSpeedMax: 15,
   startleThreshold: 0.5,
+  flinchThreshold: 0.3,
   startleRefractory: 4,
   startleSensitivity: 1,
 

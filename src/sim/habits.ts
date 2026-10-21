@@ -15,6 +15,7 @@ import {
 } from './decor';
 import { type Pellet, removePellet } from './food';
 import { clamp, smoothstep, wrapAngle } from './math';
+import { cellCentre, gainTrust, mealDue, PLACE_COLUMNS, PLACE_ROWS, TRUST } from './memory';
 import { eatPellet, finishRest, gulpAir } from './mind';
 import { MOUTH_AHEAD } from './perception';
 import type { Rng } from './rng';
@@ -392,10 +393,28 @@ export function stepEat(state: BehaviorState, ctx: BehaviorContext, drive: Drive
   );
   if (distanceVec3(mouth, target) / bl < BITE_REACH) {
     removePellet(food, pellet);
-    eatPellet(mind, ctx.mindTuning);
+    eatPellet(mind, ctx.mindTuning, ctx.temperament);
+    // Every pellet came from the owner: a little more trust, within the day's limit.
+    gainTrust(ctx.memory, TRUST.feed, ctx.clockSec, ctx.temperament);
+    ctx.memory.lastAteClock = ctx.clockSec;
     nextStage(state);
   }
   if (state.elapsed >= state.timeout) state.done = true;
+}
+
+/** The top-row cell where food has landed most, or -1 when nowhere stands out. */
+function usualFeedingCell(ctx: BehaviorContext): number {
+  const { place } = ctx.memory;
+  let best = -1;
+  let most = 0.5;
+  for (let col = 0; col < PLACE_COLUMNS; col++) {
+    const cell = (PLACE_ROWS - 1) * PLACE_COLUMNS + col;
+    if ((place[cell] ?? 0) > most) {
+      most = place[cell] ?? 0;
+      best = cell;
+    }
+  }
+  return best;
 }
 
 export function startForage(state: BehaviorState, ctx: BehaviorContext): void {
@@ -403,9 +422,19 @@ export function startForage(state: BehaviorState, ctx: BehaviorContext): void {
   const bl = tuning.bodyLength;
   const limitX = comfortLimit(bounds, 'x', tuning);
   const limitZ = comfortLimit(bounds, 'z', tuning);
-  state.peck = rng() < 0.3;
+  const waiting = mealDue(ctx.memory, ctx.clockSec) > 0;
+  // Waiting for a meal: up by the surface where food usually lands, not picking at the sand.
+  state.peck = !waiting && rng() < 0.3;
+  const usual = waiting ? usualFeedingCell(ctx) : -1;
   for (let attempt = 0; attempt < 4; attempt++) {
-    if (state.peck) {
+    if (usual >= 0) {
+      setVec3(
+        state.target,
+        clamp(cellCentre(usual, bounds).x + (rng() * 2 - 1) * bl, -limitX, limitX),
+        comfortLimit(bounds, 'y', tuning) * 0.95,
+        limitZ * (0.5 + 0.5 * rng()),
+      );
+    } else if (state.peck) {
       // Pick at the sand a little way off, toward the front.
       setVec3(
         state.target,

@@ -1,7 +1,7 @@
 import type { GaitName } from './gait';
 import { clamp, smoothingFactor, smoothstep } from './math';
 import type { Perception } from './perception';
-import type { Temperament } from './temperament';
+import { hoursUntilHungry, pelletsToFill, type Temperament } from './temperament';
 import type { MindTuning } from './tuning';
 
 /** Needs and moods, each 0-1. */
@@ -42,7 +42,7 @@ export function createMind(): Mind {
     fear: 0,
     curiosity: 0.3,
     novelty: 1,
-    // Nothing is saved across launches (Lively clears storage), so start a little peckish.
+    // Without a saved memory (a first launch, or Lively's disk cache off) start a little peckish.
     hunger: 0.5,
     air: 0.3,
     airPace: 1,
@@ -55,9 +55,14 @@ export function createMind(): Mind {
   };
 }
 
-/** A fish eats a pellet: hunger drops by a pellet's worth. */
-export function eatPellet(mind: Mind, mt: Readonly<MindTuning>): void {
-  mind.hunger = clamp(mind.hunger - mt.pelletSatiety, 0, 1);
+/** Hunger per second for this fish: `hungerRate` is an 8-hour fish; greedy ones are quicker. */
+export function hungerRateFor(mt: Readonly<MindTuning>, t: Readonly<Temperament>): number {
+  return (mt.hungerRate * 8) / hoursUntilHungry(t);
+}
+
+/** A fish eats a pellet: hunger drops by a pellet's worth (`pelletSatiety` fills in 5-6). */
+export function eatPellet(mind: Mind, mt: Readonly<MindTuning>, t: Readonly<Temperament>): void {
+  mind.hunger = clamp(mind.hunger - (mt.pelletSatiety * 5.5) / pelletsToFill(t), 0, 1);
 }
 
 /** A gulp of air at the surface; the next breath's pace varies by +-20%. */
@@ -81,8 +86,13 @@ export function wakeUp(mind: Mind): void {
  * Catching up after a long gap (the wallpaper was paused for hours): needs move on by the time
  * that passed, moods and the moment's attention are gone, and the fish is rested.
  */
-export function catchUpMind(mind: Mind, gapSec: number, mt: Readonly<MindTuning>): void {
-  mind.hunger = clamp(mind.hunger + mt.hungerRate * gapSec, 0, 1);
+export function catchUpMind(
+  mind: Mind,
+  gapSec: number,
+  mt: Readonly<MindTuning>,
+  t: Readonly<Temperament>,
+): void {
+  mind.hunger = clamp(mind.hunger + hungerRateFor(mt, t) * gapSec, 0, 1);
   mind.air = clamp(mind.air, 0, 0.5);
   mind.energy = 1;
   mind.fear = 0;
@@ -106,12 +116,14 @@ const NEWS_FLICK_RATE = 3;
 /** The lateral line is a vaguer, less interesting signal than sight. */
 const FELT_INTEREST = 0.6;
 
+/** A startle frightens the fish; a flinch (`size` below 1) only a little. */
 export function addStartleFear(
   mind: Mind,
   t: Readonly<Temperament>,
   mt: Readonly<MindTuning>,
+  size = 1,
 ): void {
-  mind.fear = clamp(mind.fear + mt.startleFear * fearScale(t), 0, 1);
+  mind.fear = clamp(mind.fear + mt.startleFear * fearScale(t) * size, 0, 1);
 }
 
 export interface MindInput {
@@ -128,6 +140,8 @@ export interface MindInput {
   readonly asleep: boolean;
   /** Sleepiness the time of day calls for (from the circadian clock). */
   readonly circadianSleepiness: number;
+  /** How much rough motion frightens this fish (shy fish more, tame fish less); 1 = a stranger. */
+  readonly roughFearScale: number;
 }
 
 export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
@@ -141,7 +155,7 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   mind.energy = clamp(mind.energy + (recover - drain) * dtSec, 0, 1);
 
   const slow = input.asleep ? mt.asleepNeedFactor : 1;
-  mind.hunger = clamp(mind.hunger + mt.hungerRate * slow * dtSec, 0, 1);
+  mind.hunger = clamp(mind.hunger + hungerRateFor(mt, t) * slow * dtSec, 0, 1);
   const breathe = input.asleep ? mt.airRateAsleep : mt.airRate + mt.airRatePerSpeed * input.speed;
   mind.air = clamp(mind.air + breathe * mind.airPace * dtSec, 0, 1);
 
@@ -154,7 +168,8 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   mind.tapPressure *= 0.5 ** (dtSec / mt.tapPressureHalfLife);
 
   mind.fear *= 0.5 ** (dtSec / mt.fearHalfLife);
-  mind.fear = clamp(mind.fear + p.roughness * mt.roughFear * fearScale(t) * dtSec, 0, 1);
+  const rough = p.roughness * mt.roughFear * fearScale(t) * input.roughFearScale;
+  mind.fear = clamp(mind.fear + rough * dtSec, 0, 1);
 
   if (input.attending && p.sense === 'seen') mind.novelty -= mt.noveltyDrain * dtSec;
   else mind.novelty += (1 - mind.novelty) * smoothingFactor(1 / mt.noveltyRecoveryTau, dtSec);

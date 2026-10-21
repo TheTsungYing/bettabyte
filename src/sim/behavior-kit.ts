@@ -6,7 +6,9 @@ import type { FoodState } from './food';
 import type { GaitRequest, GaitState } from './gait';
 import type { Kinematics, TankBounds } from './locomotion';
 import { clamp } from './math';
+import type { Memory } from './memory';
 import type { Mind } from './mind';
+import type { Nest } from './nest';
 import type { Perception } from './perception';
 import type { Rng } from './rng';
 import { headingOf } from './steering';
@@ -32,6 +34,8 @@ export type BehaviorName =
   | 'forage'
   | 'sleep'
   | 'hide'
+  | 'beg'
+  | 'nest'
   | 'startle';
 
 export type ScoredBehavior = Exclude<BehaviorName, 'startle'>;
@@ -69,6 +73,11 @@ export interface BehaviorState {
   hold: number;
   /** forage: this leg ends with a peck at the sand. */
   peck: boolean;
+  /** explore: heading for a corner the fish has not seen lately; it looks round on arrival. */
+  curious: boolean;
+  /** beg: when (elapsed) the next sideways dart may come, and its offset (BL, signed). */
+  dartAt: number;
+  dartSide: number;
 }
 
 export interface BehaviorContext {
@@ -90,6 +99,14 @@ export interface BehaviorContext {
   readonly food: FoodState;
   readonly circadian: Readonly<Circadian>;
   readonly events: EventSink;
+  /** Mutable: begging and nest building leave their mark (cooldowns, the last scare). */
+  readonly memory: Memory;
+  /** Mutable: nest building grows it. */
+  readonly nest: Nest;
+  /** Local wall-clock time (s); learning keeps times of day and dates. */
+  readonly clockSec: number;
+  /** Daylight level, 0 = moonlight, 1 = full day. */
+  readonly light: number;
 }
 
 export interface BehaviorOutput {
@@ -117,7 +134,7 @@ export function createBehaviorOutput(): BehaviorOutput {
     desiredPitch: 0,
     vigor: 1,
     reverse: 0,
-    request: { speed: 0, burst: false, burstBeats: 0, calm: 0 },
+    request: { speed: 0, burst: false, burstBeats: 0, calm: 0, excite: 0 },
     pitchLimit: 0,
     skinTop: 0,
     skinBottom: 0,
@@ -145,6 +162,9 @@ export function createBehavior(position: Readonly<Vec3>, yaw: number): BehaviorS
     spot: -1,
     hold: 0,
     peck: false,
+    curious: false,
+    dartAt: 0,
+    dartSide: 0,
   };
 }
 
@@ -173,6 +193,8 @@ export interface Drive {
   anchorPull: number;
   readonly anchor: Vec3;
   slump: number;
+  /** Worked up, 0-1: a begging fish beats its tail fast on the spot. */
+  excite: number;
 }
 
 export function createDrive(): Drive {
@@ -189,6 +211,7 @@ export function createDrive(): Drive {
     anchorPull: 0,
     anchor: vec3(),
     slump: 0,
+    excite: 0,
   };
 }
 
@@ -209,6 +232,7 @@ export function resetDrive(drive: Drive, ctx: BehaviorContext): void {
   drive.skinBottom = ctx.tuning.skin;
   drive.anchorPull = 0;
   drive.slump = 0;
+  drive.excite = 0;
 }
 
 export function nextStage(state: BehaviorState): void {
