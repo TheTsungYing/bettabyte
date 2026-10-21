@@ -31,11 +31,11 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 
 邊界由工具強制：Biome `noRestrictedImports` 和 `src/sim/tsconfig.json`（不含 DOM 型別）。lint 或 typecheck 因越界而失敗時，修正方式是把那段邏輯搬到正確的層，而不是放寬規則。原因見 ADR 0001。
 
-除錯用的網址參數：`?debug` 顯示除錯面板和調參滑桿；`?seed=N` 固定魚的種子。沒有指定時，種子會存在 localStorage；但 Lively 預設每次重啟都會清空 localStorage，見 `docs/pitfalls/lively.md`。
+除錯用的網址參數：`?debug` 顯示除錯面板和調參滑桿（含時間位移與快轉）；`?seed=N` 固定魚的種子；`?at=HH:MM` 從當天的指定時刻開始。`?debug` 時，`window.bettabyteDebug.run(秒數)` 可以立即快轉模擬，`clean()` 會藏起面板和缸內標記，方便截圖。瀏覽器窗格被隱藏時 rAF 不跑，需要看動態時就用它。沒有指定時，種子會存在 localStorage；但 Lively 預設每次重啟都會清空 localStorage，見 `docs/pitfalls/lively.md`。
 
 ## 硬規則
 
-1. sim 的時間只來自呼叫端傳入的 dt，亂數只來自種子 RNG。這樣同一個種子永遠能重播出同樣的結果。
+1. sim 經過的時間只來自呼叫端傳入的 dt，一天中的時刻只來自輸入（ADR 0005），亂數只來自種子 RNG。這樣同一個種子加同一段輸入，永遠能重播出同樣的結果。
 2. 行為類的改動，要在 sim 寫 Vitest 測試：固定種子、步進 N 個 tick、斷言狀態。渲染類的改動，要用瀏覽器預覽（`.claude/launch.json` 的 `vite`；5173 被其他程式占用時用 `vite-alt`）親眼確認。
 3. 渲染迴圈重用暫存物件（`Vector3`、`Matrix4` 等），每幀不配置新物件。
 4. 新的視覺效果合併前，要在除錯面板確認幀時間，並符合 `docs/vision.md` 的資源目標。

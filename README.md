@@ -36,7 +36,7 @@ Requirements: Windows 10/11 and [Lively Wallpaper](https://www.rocksdanister.com
 - **Develop live:** while `npm run dev` is running, add a wallpaper in Lively from the URL `http://localhost:5173`. Code changes hot-reload on your desktop.
 - **Install a build:** run `npm run package`, then drag `release/bettabyte-<version>.zip` into Lively.
 
-Settings exposed in Lively: fps cap (20/30/60), render scale, and a debug overlay.
+Settings exposed in Lively: a Feed button, click interaction on/off, day and night (light timer with lights-on/off hours, or follow the sun in Taiwan), fps cap (20/30/60), render scale, and a debug overlay.
 
 ## Scripts
 

@@ -36,7 +36,7 @@ Vite 開發伺服器會在 <http://localhost:5173> 啟動。
 - **即時開發：** 在 `npm run dev` 執行期間，於 Lively 中以網址 `http://localhost:5173` 新增桌布。修改程式後，桌面上會即時熱重載。
 - **安裝建置版本：** 執行 `npm run package`，再將 `release/bettabyte-<version>.zip` 拖曳到 Lively。
 
-Lively 中可調整的設定：fps 上限（20/30/60）、渲染比例，以及除錯疊加層。
+Lively 中可調整的設定：餵食按鈕、點擊互動開關、晝夜（定時器與開燈、關燈時刻，或跟著台灣的太陽）、fps 上限（20/30/60）、渲染比例，以及除錯疊加層。
 
 ## 指令
 
