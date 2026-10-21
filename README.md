@@ -38,6 +38,19 @@ Requirements: Windows 10/11 and [Lively Wallpaper](https://www.rocksdanister.com
 
 Settings exposed in Lively: a Feed button, click interaction on/off, day and night (light timer with lights-on/off hours, or follow the sun in Taiwan), fps cap (20/30/60), render scale, and a debug overlay.
 
+### Let the fish remember you
+
+The fish learns how you treat it over days: trust, your feeding times, its favourite spots, its bubble nest. By default Lively wipes a web wallpaper's storage every time the wallpaper starts, so the fish would meet you as a stranger after every restart. To keep its memory:
+
+1. Open Lively's **Settings > Wallpaper > Web browser** and turn on **Disk cache**.
+2. Apply BettaByte again (restarting Lively is not needed).
+
+Without it the fish still learns, but only until the wallpaper restarts. Its inborn nature stays the same either way.
+
+### Updating without losing your fish
+
+Lively keeps a wallpaper's data with the folder it is installed in. Importing a new zip creates a new folder, which means a new fish with no memory. To update, copy the new build (`dist/` plus `lively/*.json`) over the files in the existing wallpaper folder under `%LOCALAPPDATA%\Lively Wallpaper\Library\wallpapers\`, then apply the wallpaper again. If the settings changed (new entries in `LivelyProperties.json`), first delete the wallpaper's copy under `Library\SaveData\wpdata\` so Lively picks up the new file.
+
 ## Scripts
 
 | Script | Description |

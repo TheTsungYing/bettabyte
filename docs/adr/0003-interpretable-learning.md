@@ -13,4 +13,4 @@
 ## Consequences
 
 - 每個學習結果都是一個看得到的數值，可以在除錯面板檢視，也能用快轉測試重現。
-- 學習狀態要存進 localStorage。這需要防禦式讀寫，並準備一個能遷移資料格式的版本號。
+- 學習狀態要存進 localStorage。這需要防禦式讀寫，並準備一個能遷移資料格式的版本號。Lively 預設會清空 localStorage，保存方式改由 [ADR 0006](0006-long-term-memory.md) 決定。

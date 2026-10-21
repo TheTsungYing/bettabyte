@@ -31,7 +31,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 
 邊界由工具強制：Biome `noRestrictedImports` 和 `src/sim/tsconfig.json`（不含 DOM 型別）。lint 或 typecheck 因越界而失敗時，修正方式是把那段邏輯搬到正確的層，而不是放寬規則。原因見 ADR 0001。
 
-除錯用的網址參數：`?debug` 顯示除錯面板和調參滑桿（含時間位移與快轉）；`?seed=N` 固定魚的種子；`?at=HH:MM` 從當天的指定時刻開始。`?debug` 時，`window.bettabyteDebug.run(秒數)` 可以立即快轉模擬，`clean()` 會藏起面板和缸內標記，方便截圖。瀏覽器窗格被隱藏時 rAF 不跑，需要看動態時就用它。沒有指定時，種子會存在 localStorage；但 Lively 預設每次重啟都會清空 localStorage，見 `docs/pitfalls/lively.md`。
+除錯用的網址參數：`?debug` 顯示除錯面板和調參滑桿（含時間位移、快轉、信任與天性，以及「忘掉一切」按鈕）；`?seed=N` 固定魚的種子；`?at=HH:MM` 從當天的指定時刻開始。`?debug` 時，`window.bettabyteDebug.run(秒數)` 可以立即快轉模擬，`save()` 立刻存檔，`clean()` 會藏起面板和缸內標記，方便截圖。瀏覽器窗格被隱藏時 rAF 不跑，需要看動態時就用它。沒有指定種子時，種子由頁面的 origin 決定；魚的記憶存在 localStorage，但 Lively 要開「磁碟暫存」才會保留（ADR 0006、`docs/pitfalls/lively.md`）。
 
 ## 硬規則
 

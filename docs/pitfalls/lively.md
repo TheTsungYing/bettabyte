@@ -6,14 +6,39 @@
 
 ## localStorage 預設在每次重啟 Lively 時清空
 
-- **症狀**：每次重啟 Lively，`bettabyte.seed` 都不見了，魚的種子重新產生。
+- **症狀**：每次重啟 Lively，localStorage 裡的東西都不見了（階段 0 時是 `bettabyte.seed`，魚的種子每次重新產生）。
 - **原因**：WebView2 的 user data 資料夾由 Lively 的 `Settings.json` 中的 `CefDiskCache` 決定：
-  - 預設 `false`：每次啟動桌布都用 `%TEMP%\Lively Wallpaper\CEF\<隨機名稱>`，結束時刪除。
-  - `true`：改用 `%LOCALAPPDATA%\Lively Wallpaper\WebView2\Lively.Player.WebView2\PerScreen\Monitor_<N>`。「延伸」和「複製」配置各有自己的資料夾。
+  - 預設 `false`：每次啟動 player 都用一個新的 `%TEMP%\Lively Wallpaper\CEF\<隨機名稱>`。舊資料夾不是在結束時刪掉，而是下次 Lively 啟動時清空。重開機、重啟 Lively、重新套用桌布或換桌布再換回來、螢幕重新接上，都會重新啟動 player；一般的鎖定和解鎖不會（只有桌布當掉或 WorkerW 失效時才會重新套用）。
+  - `true`：改用 `%LOCALAPPDATA%\Lively Wallpaper\WebView2\Lively.Player.WebView2\PerScreen\Monitor_<N>`。「延伸」和「複製」配置各有自己的資料夾。`<N>` 是螢幕的列舉順序，可能會變。
 
-  此外，頁面的 origin 是 `https://<雜湊>.localhost`，雜湊由桌布在 Library 裡的資料夾決定。換資料夾（例如刪除後重新匯入）origin 就會改變，資料也跟著遺失。
-- **正確做法**：不要假設 localStorage 會保留。所有讀寫經過 `src/platform/storage.ts`，讀不到時要能正常運作。需要長期保存的狀態（天性、信任、學習），保存方式見 roadmap 待決事項「長期保存」。
-- **驗證**：預設設定下重啟 Lively 兩次，種子都重新產生，user data 資料夾名稱每次不同。`CefDiskCache=true` 時，重啟 Lively、切到別的桌布再切回來，種子都相同。把桌布資料夾複製成新名稱再套用，origin 從 `231cb5c2a9538068` 變成 `2ee7267694e27843`，種子也重新產生。原始碼：`WebView2UserDataFactory.cs`、`WallpaperPluginFactory.GetWebView2UserDataDir`。
+  開關在介面上的位置：設定 → 桌布 → 插件 → 網頁瀏覽器 →「磁碟暫存」（英文介面是 Wallpaper → Plugins → Web browser → Disk cache）。切換只會存設定，不會重新啟動任何東西，要重新套用桌布才生效，不必重啟 Lively。從 2.2.0.0 以前的版本升級時，這個值會被重設成 `false`。
+
+  此外，頁面的 origin 是 `https://<16 個十六進位字元>.localhost`，取的是桌布 HTML 所在資料夾完整路徑的 SHA-1 前 8 bytes，所有螢幕相同。路徑一變（重新匯入 zip 會建立新的隨機資料夾、搬動 Library），origin 就變，資料也跟著換。
+- **正確做法**：
+  - 不要假設 localStorage 會保留。所有讀寫經過 `src/platform/storage.ts`，讀不到時要能正常運作。
+  - 長期保存靠主人開啟磁碟暫存（[ADR 0006](../adr/0006-long-term-memory.md)）；自訂面板最上面的說明和 README 會提醒主人。天性不存，由 origin 推導。
+  - 更新已安裝的桌布時，覆蓋同一個資料夾，不要重新匯入 zip，否則就是一條新的魚。
+- **驗證**：預設設定下重啟 Lively 兩次，種子都重新產生，user data 資料夾名稱每次不同。`CefDiskCache=true` 時，重啟 Lively、切到別的桌布再切回來，種子都相同。把桌布資料夾複製成新名稱再套用，origin 從 `231cb5c2a9538068` 變成 `2ee7267694e27843`，種子也重新產生。階段 4（2026-10-21）讀 v2.2.1.0 原始碼確認暫存資料夾的生命週期、介面位置和 origin 的算法：`WebView2UserDataFactory.cs`、`WallpaperPluginFactory.GetWebView2UserDataDir`、`AppInitializer.CleanTempFiles`、`SettingsWallpaperView.xaml`、`LinkUtil.GetStableHostName`。
+
+## 桌布沒辦法自己讓資料保留，也寫不回 Lively
+
+- **症狀**：想在 `LivelyInfo.json` 加參數，或從頁面把資料交給 Lively，讓記憶不必靠磁碟暫存。
+- **原因**：
+  - Lively 會把 `Arguments` 裡每個以 `--` 開頭的字改寫成 `--wallpaper-<其餘>`，再接到 player 的命令列後面（`WebWebView2.cs`）。player 的選項沒有快取或保存相關的項目；Lively 本身已經用 `--wallpaper-user-data` 傳資料夾。
+  - player 用 CommandLineParser 2.9.1 的預設設定：選項重複或不認得時，player 以代碼 87 結束，Lively 回報「Unknown options are passed」，桌布載入失敗。布林選項是開關，寫 `--x false` 一樣會打開。
+  - 溝通只有一個方向：Lively 呼叫頁面的全域函式（`livelyPropertyListener`、`livelyWallpaperPlaybackChanged` 等）。原始碼裡沒有 `WebMessageReceived`、`AddHostObjectToScript` 或 `PostWebMessage`，頁面的下載也會被取消。localStorage、IndexedDB 都在同一個 user data 資料夾。
+- **正確做法**：
+  - `Arguments` 只放已知安全的選項：`--pause-event`、`--system-information`、`--system-nowplaying`、`--verbose-log`。不要放 `--user-data`、`--audio-id`、`--debug`、`--scale`：Lively 在某些情況下自己會傳，重複就會失敗。
+  - 需要保留的東西交給 localStorage 和磁碟暫存（見上一節）。
+- **驗證**：階段 4（2026-10-21）讀 v2.2.1.0 原始碼（commit 6860a40），並和預設分支 `core-separation` 比對，相關部分沒有變。沒有在 Lively 裡實際試過加錯參數。
+
+## 自訂面板的 label 與 textbox
+
+- **原因**：Lively 2.2 的屬性型別有 slider、textbox、dropdown、folderDropdown、scalerDropdown、button、color、checkbox、label，大小寫不分；不認得的型別會讓自訂面板顯示錯誤。
+  - `label` 是唯讀文字，面板顯示的是它的 `value`（不是 `text`），不會送給頁面。
+  - `textbox` 每打一個字就呼叫一次 `livelyPropertyListener`；面板關閉時把值寫進 SaveData 的屬性副本，之後每次載入都會送給頁面。頁面沒辦法改它。
+- **正確做法**：給主人看的說明用 `label`（`lively/LivelyProperties.json` 最上面的 `memoryNote`）。新增屬性後要處理屬性副本，見下面「新增屬性後」一節。
+- **驗證**：階段 4 讀原始碼確認；面板上的實際顯示見階段 4 的 Lively 實測。
 
 ## 暫停時 rAF 會停，但 visibilitychange 不會觸發
 
