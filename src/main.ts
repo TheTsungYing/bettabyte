@@ -1,22 +1,22 @@
 import { createDebugControls } from './debug/controls';
 import { createEventLog, describeValue } from './debug/event-log';
-import { createDebugOverlay, isDebugRequested, type SeedInfo } from './debug/overlay';
+import { createDebugOverlay, isDebugRequested } from './debug/overlay';
 import { watchPageEvents } from './debug/probe';
+import { frameRateFor, trackActivity } from './platform/activity';
 import { trackClicks } from './platform/clicks';
 import { createWallClock } from './platform/clock';
 import { type PointerPosition, trackPointer } from './platform/input';
 import { DEFAULT_SETTINGS, installLivelyBridge, type Settings } from './platform/lively';
 import { createLoop, pauseWhenHidden } from './platform/loop';
-import { createSafeStorage, type SafeStorage } from './platform/storage';
+import { createMemoryStore, loadMemory, memoryKey } from './platform/memory-store';
+import { resolveSeed } from './platform/seed';
+import { createSafeStorage } from './platform/storage';
 import { createRenderer } from './render/renderer';
 import { isAsleep } from './sim/habits';
 import { type Vec3, vec3 } from './sim/vec3';
-import { createWorld, type SimInput, stepWorld, type World } from './sim/world';
+import { createWorld, forgetEverything, type SimInput, stepWorld, type World } from './sim/world';
 
 const SIM_HZ = 10;
-const SEED_KEY = 'bettabyte.seed';
-/** A sleeping fish barely moves: the loop drops to this rate until it wakes (ADR 0004). */
-const SLEEP_FPS = 20;
 const MAX_CLICKS = 4;
 
 /**
@@ -40,17 +40,6 @@ function applySchedule(world: World, settings: Readonly<Settings>): void {
   world.schedule.lightsOffHour = settings.lightsOffHour;
 }
 
-/** `?seed=N` wins; otherwise reuse the stored seed so the same fish returns each launch. */
-function resolveSeed(storage: SafeStorage, search: string): SeedInfo {
-  const isSeed = (value: string | null): value is string => value !== null && /^\d+$/.test(value);
-  const fromUrl = new URLSearchParams(search).get('seed');
-  if (isSeed(fromUrl)) return { value: Number(fromUrl) >>> 0, source: 'url', persisted: null };
-  const stored = storage.get(SEED_KEY);
-  if (isSeed(stored)) return { value: Number(stored) >>> 0, source: 'stored', persisted: null };
-  const value = crypto.getRandomValues(new Uint32Array(1))[0] ?? 1;
-  return { value, source: 'new', persisted: storage.set(SEED_KEY, String(value)) };
-}
-
 function main(): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#scene');
   if (!canvas) throw new Error('BettaByte: #scene canvas not found');
@@ -61,7 +50,7 @@ function main(): void {
   const events = createEventLog();
   watchPageEvents(events);
 
-  const seed = resolveSeed(storage, location.search);
+  const seed = resolveSeed(location.search, location.origin);
   const clock = createWallClock();
   const startAt = parseStartTime(location.search);
   if (startAt !== null) clock.setOffsetHours(startAt - clock.read().clockSec / 3600);
@@ -70,6 +59,11 @@ function main(): void {
     utcOffsetMin: clock.read().utcOffsetMin,
   });
   applySchedule(world, settings);
+  // What the fish learned last time, if Lively kept it (ADR 0006); then saved every minute.
+  const memoryAt = memoryKey(seed.source === 'url' ? seed.value : null);
+  const memory = createMemoryStore(world, storage, loadMemory(world, storage, memoryAt), memoryAt);
+  memory.start(window);
+  const activity = trackActivity(window);
   const renderer = createRenderer(canvas, { renderScale: settings.renderScale });
   const pointer = trackPointer(window);
   const clicks = trackClicks(window);
@@ -113,10 +107,13 @@ function main(): void {
       clickPoints.length = 0;
       simInput.feedPresses = 0;
     }
-    // A settled sleeper needs no more than 20 fps (ADR 0004); full rate again once it stirs.
-    const fps = isAsleep(world.fish.behavior)
-      ? Math.min(settings.fpsCap, SLEEP_FPS)
-      : settings.fpsCap;
+    // A settled sleeper, or nobody at the mouse for minutes, needs no more than 20 fps
+    // (ADR 0004); full rate again once the fish stirs or the mouse moves.
+    const fps = frameRateFor(
+      settings.fpsCap,
+      isAsleep(world.fish.behavior),
+      activity.isQuiet(nowMs),
+    );
     if (fps !== loopFps) {
       loopFps = fps;
       loop.setFpsCap(fps);
@@ -145,12 +142,25 @@ function main(): void {
       world,
       pauseReasons: () => loop.pauseReasons,
       clickVerdict: () => clicks.filter.lastVerdict,
+      memoryStatus: () => memory.status,
     },
     events,
     document.body,
   );
   // Sliders only with ?debug: on the wallpaper a click on them would also reach the desktop.
-  const controls = debugFromUrl ? createDebugControls(world, clock, document.body) : null;
+  const controls = debugFromUrl
+    ? createDebugControls(
+        {
+          mindTuning: world.mindTuning,
+          temperament: world.temperament,
+          born: { ...world.temperament },
+          memory: world.fish.memory,
+          clock,
+        },
+        () => forgetEverything(world),
+        document.body,
+      )
+    : null;
   const syncDebug = () => {
     const visible = debugFromUrl || settings.showDebug;
     overlay.setVisible(visible);
@@ -206,6 +216,8 @@ function main(): void {
           for (let i = 0; i < Math.round((seconds * SIM_HZ) / 10); i++) step(1 / SIM_HZ);
           clock.setSpeed(speed);
         },
+        /** Writes the memory to storage now instead of within the minute. */
+        save: () => memory.save(),
         /** Hides the panel, sliders and tank markers for a clean screenshot. */
         clean(on = true) {
           overlay.setVisible(!on);

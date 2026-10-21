@@ -1,4 +1,8 @@
 {
+  "memoryNote": {
+    "type": "label",
+    "value": "To let your fish remember you after a restart: open Lively's Settings > Wallpaper > Web browser, turn on \"Disk cache\", then apply this wallpaper again."
+  },
   "feed": {
     "type": "button",
     "value": "Feed",
