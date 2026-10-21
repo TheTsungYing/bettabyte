@@ -1,4 +1,16 @@
+import type { MemoryStatus } from '../platform/memory-store';
+import type { SeedInfo } from '../platform/seed';
 import { SCORED_BEHAVIORS } from '../sim/behaviors';
+import { minuteOfDay } from '../sim/daylight';
+import {
+  dailyTrustCap,
+  type Habituation,
+  nextUsualMeal,
+  ROUTINE_SLOTS,
+  routineAround,
+} from '../sim/memory';
+import { nestBubbles } from '../sim/nest';
+import type { Temperament } from '../sim/temperament';
 import type { WorldView } from '../sim/world';
 import { type EventLog, formatEntry } from './event-log';
 import { createStallDetector } from './probe';
@@ -13,13 +25,6 @@ export interface RenderStatsView {
   readonly gpu: string;
 }
 
-export interface SeedInfo {
-  value: number;
-  source: 'url' | 'stored' | 'new';
-  /** Whether a new seed reached persistent storage; null when not written. */
-  persisted: boolean | null;
-}
-
 export interface OverlaySources {
   renderStats: RenderStatsView;
   seed: SeedInfo;
@@ -29,6 +34,8 @@ export interface OverlaySources {
   pauseReasons(): Iterable<string>;
   /** How the latest click was judged (single, double, drag), if any. */
   clickVerdict?(): string | null;
+  /** Where the fish's memory came from this launch and how saving is going. */
+  memoryStatus?(): MemoryStatus;
 }
 
 export interface DebugOverlay {
@@ -113,12 +120,30 @@ export interface HabitsSnapshot {
   lastClick: string;
 }
 
+/** What the fish has learned over days, and whether it will remember it. */
+export interface LearningSnapshot {
+  trust: number;
+  gainedToday: number;
+  dailyCap: number;
+  nature: Temperament;
+  habituation: Habituation;
+  /** One character per hour: how strongly a meal is expected then. */
+  routine: string;
+  /** The next usual mealtime, `HH:MM`, or `-`. */
+  nextMeal: string;
+  waiting: number;
+  nest: number;
+  bubbles: number;
+  memory: string;
+}
+
 export interface PanelSnapshot {
   frame: FrameWindow;
   simTick: number;
   fish: FishSnapshot;
   mind: MindSnapshot;
   habits: HabitsSnapshot;
+  learning: LearningSnapshot;
   pauseReasons: string;
   render: RenderStatsView;
   viewWidth: number;
@@ -218,6 +243,79 @@ export function formatHabits(h: HabitsSnapshot): string[] {
   ];
 }
 
+const pad2 = (n: number) => String(Math.floor(n)).padStart(2, '0');
+
+/** `HH:MM` for a minute of the day. */
+function clockText(minute: number): string {
+  return `${pad2(minute / 60)}:${pad2(minute % 60)}`;
+}
+
+/** `MM/DD HH:MM` for a local clock (seconds since 1970 in local time). */
+function stampText(clockSec: number): string {
+  const d = new Date(clockSec * 1000);
+  return `${pad2(d.getUTCMonth() + 1)}/${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+}
+
+/** Levels for the hourly routine strip, from nothing to a firm habit. */
+const ROUTINE_LEVELS = ' .:-=+*#';
+/** A smoothed slot this strong fills the strip (twice the habit threshold). */
+const ROUTINE_FULL = 3.8;
+
+export function formatMemoryStatus(status: MemoryStatus): string {
+  const { source } = status;
+  const from =
+    source.kind === 'restored'
+      ? `restored ${stampText(source.savedClock)} (+${(source.gapSec / 3600).toFixed(1)} h)`
+      : source.kind === 'none'
+        ? 'fresh start (no save found)'
+        : 'fresh start (save unreadable)';
+  const saved =
+    status.savedClock === null ? 'not saved yet' : `saved ${stampText(status.savedClock)}`;
+  return `${from}  ${saved}${status.failing ? '  SAVE FAILING' : ''}`;
+}
+
+export function snapshotLearning(world: WorldView, memory: string): LearningSnapshot {
+  const m = world.fish.memory;
+  const perHour = ROUTINE_SLOTS / 24;
+  let routine = '';
+  for (let hour = 0; hour < 24; hour++) {
+    let most = 0;
+    for (let k = 0; k < perHour; k++) {
+      most = Math.max(most, routineAround(m.routine, hour * perHour + k));
+    }
+    const level = Math.min(Math.floor((most / ROUTINE_FULL) * ROUTINE_LEVELS.length), 7);
+    routine += ROUTINE_LEVELS[Math.max(level, 0)];
+  }
+  const next = nextUsualMeal(m, minuteOfDay(world.clockSec));
+  return {
+    trust: m.trust,
+    gainedToday: m.gainedToday,
+    dailyCap: dailyTrustCap(world.temperament),
+    nature: { ...world.temperament },
+    habituation: { ...m.habituation },
+    routine,
+    nextMeal: next < 0 ? '-' : clockText(Math.round(next) % 1440),
+    waiting: m.waiting,
+    nest: world.nest.size,
+    bubbles: nestBubbles(world.nest.size),
+    memory,
+  };
+}
+
+export function formatLearning(l: LearningSnapshot): string[] {
+  const n = l.nature;
+  const h = l.habituation;
+  return [
+    `trust  ${l.trust.toFixed(2)}  today +${l.gainedToday.toFixed(3)} / ${l.dailyCap.toFixed(3)}`,
+    `nature bold ${n.boldness.toFixed(2)}  curious ${n.curiosity.toFixed(2)}  ` +
+      `active ${n.activity.toFixed(2)}  appetite ${n.appetite.toFixed(2)}`,
+    `habit  tap ${h.tap.toFixed(2)}  flick ${h.flick.toFixed(2)}  splash ${h.splash.toFixed(2)}`,
+    `meals  [${l.routine}]  next ${l.nextMeal}  waiting ${l.waiting.toFixed(2)}`,
+    `nest   ${l.nest.toFixed(2)} (${l.bubbles} bubbles)`,
+    `store  ${l.memory}`,
+  ];
+}
+
 const BAR_WIDTH = 10;
 
 function bar(value: number): string {
@@ -256,8 +354,7 @@ export function formatMind(m: MindSnapshot, current: string): string[] {
 }
 
 function formatSeed(seed: SeedInfo): string {
-  if (seed.source !== 'new') return `${seed.value} (${seed.source})`;
-  return `${seed.value} (new, ${seed.persisted ? 'saved' : 'NOT saved'})`;
+  return `${seed.value} (${seed.source})`;
 }
 
 export function formatPanel(s: PanelSnapshot): string {
@@ -279,6 +376,7 @@ export function formatPanel(s: PanelSnapshot): string {
     `behav  ${fish.behavior} ${fish.behaviorSec.toFixed(1)} s  target (${target})`,
     ...formatMind(s.mind, fish.behavior),
     ...formatHabits(s.habits),
+    ...formatLearning(s.learning),
     `draw   ${r.drawCalls} calls  ${r.triangles} tris  geo ${r.geometries}  tex ${r.textures}`,
     `view   ${s.viewWidth}x${s.viewHeight} dpr ${s.devicePixelRatio}  ratio ${r.pixelRatio.toFixed(2)}`,
     `gpu    ${r.gpu}`,
@@ -361,6 +459,10 @@ export function createDebugOverlay(
       fish: snapshotFish(sources.world),
       mind: snapshotMind(sources.world),
       habits: snapshotHabits(sources.world, sources.clickVerdict?.() ?? null),
+      learning: snapshotLearning(
+        sources.world,
+        sources.memoryStatus ? formatMemoryStatus(sources.memoryStatus()) : '-',
+      ),
       pauseReasons: [...sources.pauseReasons()].join(', '),
       render: sources.renderStats,
       viewWidth: window.innerWidth,

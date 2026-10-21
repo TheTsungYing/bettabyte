@@ -1,4 +1,5 @@
-import { DEFAULT_TEMPERAMENT, type Temperament } from '../sim/temperament';
+import type { Memory } from '../sim/memory';
+import type { Temperament } from '../sim/temperament';
 import { DEFAULT_MIND_TUNING, type MindTuning } from '../sim/tuning';
 
 /** The clock the time sliders shift and speed up (see platform/clock.ts). */
@@ -13,6 +14,10 @@ export interface DebugClock {
 export interface TunableWorld {
   readonly mindTuning: MindTuning;
   readonly temperament: Temperament;
+  /** The fish's own temperament, which the trait sliders reset to. */
+  readonly born: Readonly<Temperament>;
+  /** Learned state; the trust slider writes into it (and so into the next save). */
+  readonly memory: Memory;
   readonly clock: DebugClock;
 }
 
@@ -51,24 +56,48 @@ function mindSlider(
   };
 }
 
-export const SLIDERS: readonly SliderSpec[] = [
-  mindSlider('temperature', 'temperature', 0.02, 0.4, 0.01),
-  mindSlider('startle', 'startleSensitivity', 0, 3, 0.05),
-  mindSlider('curiosity', 'curiosityGain', 0, 2, 0.05),
-  {
-    label: 'boldness',
+function trait(label: string, key: keyof Temperament): SliderSpec {
+  return {
+    label,
     min: 0,
     max: 1,
     step: 0.05,
-    read: (world) => world.temperament.boldness,
+    read: (world) => world.temperament[key],
     write: (world, value) => {
-      world.temperament.boldness = value;
+      world.temperament[key] = value;
     },
     reset: (world) => {
-      world.temperament.boldness = DEFAULT_TEMPERAMENT.boldness;
+      world.temperament[key] = world.born[key];
+    },
+  };
+}
+
+/** Trust when the panel was built, per fish: what the trust slider resets to. */
+const trustAtStart = new WeakMap<Memory, number>();
+
+export const SLIDERS: readonly SliderSpec[] = [
+  mindSlider('temperature', 'temperature', 0.02, 0.4, 0.01),
+  mindSlider('startle', 'startleSensitivity', 0, 3, 0.05),
+  mindSlider('interest', 'curiosityGain', 0, 2, 0.05),
+  mindSlider('watch BL', 'watchDistance', 0.8, 3, 0.05),
+  {
+    // Preview a shy (-1) or tame (+1) fish; resets to the learned value it had when shown.
+    label: 'trust',
+    min: -1,
+    max: 1,
+    step: 0.05,
+    read: (world) => world.memory.trust,
+    write: (world, value) => {
+      world.memory.trust = value;
+    },
+    reset: (world) => {
+      world.memory.trust = trustAtStart.get(world.memory) ?? 0;
     },
   },
-  mindSlider('watch BL', 'watchDistance', 0.8, 3, 0.05),
+  trait('bold', 'boldness'),
+  trait('curious', 'curiosity'),
+  trait('active', 'activity'),
+  trait('appetite', 'appetite'),
   {
     // Jump to another time of day; the sim catches up on the gap like after a long pause.
     label: 'hours +',
@@ -95,17 +124,23 @@ export interface DebugControls {
   dispose(): void;
 }
 
+/** Remembers the trust a fish has now, for the trust slider's reset. */
+export function noteTrust(memory: Memory): void {
+  trustAtStart.set(memory, memory.trust);
+}
+
 /**
- * A few sliders for tuning the fish live in `?debug`. Nothing is saved: a reload restores the
- * defaults. Lively forwards left clicks, so they work on the wallpaper too, but they are meant
- * for the browser preview.
+ * A few sliders for tuning the fish live in `?debug`. Only the trust slider reaches the saved
+ * memory; the rest return to the defaults on reload. `forget` wipes what the fish has learned.
+ * Lively forwards left clicks, so they work on the wallpaper too, but they are meant for the
+ * browser preview.
  */
 export function createDebugControls(
-  sim: Omit<TunableWorld, 'clock'>,
-  clock: DebugClock,
+  world: TunableWorld,
+  forget: () => void,
   parent: HTMLElement = document.body,
 ): DebugControls {
-  const world: TunableWorld = { mindTuning: sim.mindTuning, temperament: sim.temperament, clock };
+  noteTrust(world.memory);
   const panel = document.createElement('div');
   panel.style.cssText = [
     'position:fixed',
@@ -150,15 +185,27 @@ export function createDebugControls(
     sync();
   }
 
-  const reset = document.createElement('button');
-  reset.type = 'button';
-  reset.textContent = 'reset';
-  reset.style.cssText = 'grid-column:1 / -1;justify-self:start;font:inherit';
-  reset.addEventListener('click', () => {
+  const buttons = document.createElement('div');
+  buttons.style.cssText = 'grid-column:1 / -1;display:flex;gap:8px';
+  const button = (text: string, onClick: () => void) => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = text;
+    element.style.font = 'inherit';
+    element.addEventListener('click', () => {
+      onClick();
+      for (const sync of updaters) sync();
+    });
+    buttons.append(element);
+  };
+  button('reset', () => {
     for (const spec of SLIDERS) spec.reset(world);
-    for (const sync of updaters) sync();
   });
-  panel.append(reset);
+  button('forget everything', () => {
+    forget();
+    noteTrust(world.memory);
+  });
+  panel.append(buttons);
   parent.append(panel);
 
   return {

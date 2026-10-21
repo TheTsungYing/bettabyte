@@ -59,6 +59,19 @@ const snapshot = (overrides: Partial<PanelSnapshot> = {}): PanelSnapshot => ({
     bed: 'plant',
     lastClick: 'feed (single)',
   },
+  learning: {
+    trust: 0.42,
+    gainedToday: 0.08,
+    dailyCap: 0.16,
+    nature: { boldness: 0.61, curiosity: 0.45, activity: 0.52, appetite: 0.7 },
+    habituation: { tap: 0.83, flick: 1, splash: 0.95 },
+    routine: '         .:#            ',
+    nextMeal: '21:00',
+    waiting: 0,
+    nest: 0.4,
+    bubbles: 56,
+    memory: 'fresh start (no save found)  not saved yet',
+  },
   pauseReasons: '',
   render: {
     drawCalls: 2,
@@ -73,7 +86,7 @@ const snapshot = (overrides: Partial<PanelSnapshot> = {}): PanelSnapshot => ({
   devicePixelRatio: 1.25,
   browser: 'Edg/141.0.0.0',
   heap: { usedBytes: 12.5 * 1024 * 1024, totalBytes: 20 * 1024 * 1024 },
-  seed: { value: 7, source: 'stored', persisted: null },
+  seed: { value: 7, source: 'origin' },
   events: ['12:00:00.000 click'],
   ...overrides,
 });
@@ -97,12 +110,18 @@ describe('formatPanel', () => {
       'day    21:34  timer 8-22  light 1.00  warm 0.00',
       'needs  hunger 0.50  air 0.30  sleepy 0.20  active 0.90',
       'water  pellets 3  bed plant  click feed (single)',
+      'trust  0.42  today +0.080 / 0.160',
+      'nature bold 0.61  curious 0.45  active 0.52  appetite 0.70',
+      'habit  tap 0.83  flick 1.00  splash 0.95',
+      'meals  [         .:#            ]  next 21:00  waiting 0.00',
+      'nest   0.40 (56 bubbles)',
+      'store  fresh start (no save found)  not saved yet',
       'draw   2 calls  12 tris  geo 2  tex 0',
       'view   1920x1080 dpr 1.25  ratio 1.00',
       'gpu    Test GPU',
       'web    Edg/141.0.0.0',
       'heap   12.5 / 20.0 MB',
-      'seed   7 (stored)',
+      'seed   7 (origin)',
       '-- events --',
       '12:00:00.000 click',
     ]);
@@ -114,13 +133,13 @@ describe('formatPanel', () => {
         frame: { frames: 0, elapsedMs: 500, workSumMs: 0, workMaxMs: 0 },
         pauseReasons: 'lively',
         heap: null,
-        seed: { value: 9, source: 'new', persisted: false },
+        seed: { value: 9, source: 'url' },
       }),
     );
     expect(text).toContain('fps    0.0  interval -');
     expect(text).toContain('loop paused (lively)');
     expect(text).toContain('heap   n/a');
-    expect(text).toContain('seed   9 (new, NOT saved)');
+    expect(text).toContain('seed   9 (url)');
   });
 });
 
