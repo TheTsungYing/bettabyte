@@ -8,7 +8,7 @@ import type { MindTuning } from './tuning';
 export interface Mind {
   /** Need: drains with swimming, recovers while still and faster while resting. */
   energy: number;
-  /** Mood: jumps on a startle, rises near alarming motion, fades in seconds. */
+  /** Mood: jumps on a startle, rises while the pointer is rough nearby, fades in seconds. */
   fear: number;
   /** Mood: follows how interesting the sensed pointer is; lingers a while after it is gone. */
   curiosity: number;
@@ -64,7 +64,7 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   mind.energy = clamp(mind.energy + (recover - drain) * dtSec, 0, 1);
 
   mind.fear *= 0.5 ** (dtSec / mt.fearHalfLife);
-  mind.fear = clamp(mind.fear + p.stimulus * mt.stimulusFear * fearScale(t) * dtSec, 0, 1);
+  mind.fear = clamp(mind.fear + p.roughness * mt.roughFear * fearScale(t) * dtSec, 0, 1);
 
   if (input.attending && p.sense === 'seen') mind.novelty -= mt.noveltyDrain * dtSec;
   else mind.novelty += (1 - mind.novelty) * smoothingFactor(1 / mt.noveltyRecoveryTau, dtSec);

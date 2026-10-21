@@ -46,6 +46,11 @@ export interface Perception {
   unsensedSec: number;
   /** Alarm strength of this tick's pointer motion, 0-1, before the fish's own sensitivity. */
   stimulus: number;
+  /**
+   * How rough the pointer is right now, 0-1: fast motion close by, sudden or not. A stimulus
+   * startles once; roughness keeps the fish afraid for as long as it lasts.
+   */
+  roughness: number;
   /** Where the fish believes the pointer is: exact when seen, roughly when felt. */
   source: Vec3;
   /** Error the lateral line makes for the current disturbance (rad about +y). */
@@ -80,6 +85,7 @@ export function createPerception(): Perception {
     senseChanged: false,
     unsensedSec: LONG_AGO,
     stimulus: 0,
+    roughness: 0,
     source: vec3(),
     lateralBias: 0,
     lastKnown: vec3(),
@@ -178,6 +184,12 @@ export function stepPerception(
     : 0;
   const feltAlarm = smoothstep(mt.lateralSpeedMin, mt.lateralSpeedMax, sudden) * falloff;
   p.stimulus = Math.max(seenAlarm, feltAlarm);
+  const nearby = p.inView
+    ? smoothstep(mt.startleReach, mt.startleReach * 0.33, p.distance)
+    : p.sense === 'felt'
+      ? falloff
+      : 0;
+  p.roughness = smoothstep(mt.roughSpeedMin, mt.roughSpeedMax, speed) * nearby;
 
   if (p.sense === 'seen') {
     copyVec3(p.lastKnown, p.pointer);

@@ -256,3 +256,54 @@ describe('watching keeps its distance', () => {
     }
   });
 });
+
+describe('waving at a fish that is watching', () => {
+  // Watching from deep in the tank, about 3 BL from the glass: too far for the lateral line.
+  const cases = [
+    // Already against the back glass: nowhere to back off to, but it must stop watching.
+    {
+      name: 'from the back of the tank, moderate waving (~1500 px/s)',
+      z: -0.3,
+      swing: 0.14,
+      backsOff: false,
+    },
+    { name: 'from close by, vigorous waving (~2000 px/s)', z: -0.1, swing: 0.18, backsOff: true },
+  ];
+  for (const c of cases) {
+    it(`scares it off instead of keeping its attention: ${c.name}`, () => {
+      for (const seed of SEEDS) {
+        const world = createWorld(seed);
+        settle(world);
+        place(world, 0, 0, c.z, -Math.PI / 2);
+        const pointer = scriptedPointer(world.bounds);
+        const bl = world.tuning.bodyLength;
+        const distance = () =>
+          Math.hypot(
+            world.fish.body.position.x - pointer.position.x,
+            world.fish.body.position.y - pointer.position.y,
+            world.fish.body.position.z - pointer.position.z,
+          ) / bl;
+        // Hold the fish where it is while it gets interested: a pointer it is happy to watch.
+        for (let i = 0; i < 60; i++) {
+          stepWorld(world, DT, pointer.moveTo(Math.sin(i * 0.2) * 0.15, 0));
+          place(world, 0, 0, c.z, -Math.PI / 2);
+        }
+        expect(world.fish.behavior.name).toBe('watch');
+        const before = distance();
+
+        let reactedAt = -1;
+        let watchedLate = 0;
+        for (let i = 0; i < 50; i++) {
+          stepWorld(world, DT, pointer.moveTo(i % 2 ? c.swing : -c.swing, 0.05));
+          const name = world.fish.behavior.name;
+          if (reactedAt < 0 && (name === 'startle' || name === 'wary')) reactedAt = (i + 1) * DT;
+          if (i >= 25 && name === 'watch') watchedLate += DT;
+        }
+        expect(reactedAt).toBeGreaterThan(0);
+        expect(reactedAt).toBeLessThanOrEqual(2.5);
+        expect(watchedLate).toBe(0);
+        if (c.backsOff) expect(distance()).toBeGreaterThan(before);
+      }
+    });
+  }
+});

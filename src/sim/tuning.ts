@@ -167,6 +167,9 @@ export interface MindTuning {
   /** Sudden speed (BL/s) where a pointer starts to look alarming, and where it is as bad as it gets. */
   startleSpeedMin: number;
   startleSpeedMax: number;
+  /** Pointer speeds (BL/s, sudden or not) where motion nearby starts to feel rough, and saturates. */
+  roughSpeedMin: number;
+  roughSpeedMax: number;
   /** Seen motion only alarms within this distance (BL). */
   startleReach: number;
   /** Stimulus x sensitivity needed to startle, and the pause after a startle before another. */
@@ -178,8 +181,8 @@ export interface MindTuning {
   fearHalfLife: number;
   /** Fear added by a startle, before temperament. */
   startleFear: number;
-  /** Fear added per second by a stimulus of strength 1 that does not startle. */
-  stimulusFear: number;
+  /** Fear added per second by roughness 1; against the fear half-life it settles near 3x this. */
+  roughFear: number;
   /** Curiosity halves this often while nothing is sensed. */
   curiosityHalfLife: number;
   /** Rates (per second) at which curiosity follows interest up and down while something is sensed. */
@@ -223,16 +226,18 @@ export const DEFAULT_MIND_TUNING: Readonly<MindTuning> = {
   stillTimeout: 3,
   lastKnownHalfLife: 20,
   calmSpeedTau: 1.5,
-  startleSpeedMin: 8,
-  startleSpeedMax: 30,
+  startleSpeedMin: 5,
+  startleSpeedMax: 18,
   startleReach: 6,
+  roughSpeedMin: 5,
+  roughSpeedMax: 15,
   startleThreshold: 0.5,
   startleRefractory: 4,
   startleSensitivity: 1,
 
   fearHalfLife: 5,
   startleFear: 0.8,
-  stimulusFear: 0.6,
+  roughFear: 1,
   curiosityHalfLife: 15,
   curiosityRise: 1,
   curiosityFall: 0.3,
