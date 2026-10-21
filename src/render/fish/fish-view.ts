@@ -2,11 +2,9 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep, TAU } from '../../sim/math';
 import type { WorldView } from '../../sim/world';
 import { hermite } from '../interpolate';
-import { DEFAULT_FISH_APPEARANCE, type FishAppearance } from './appearance';
-import { applyFishDeform, createFishUniforms } from './deform';
-import { buildBodyGeometry, buildEyeGeometry, buildFinGeometry } from './geometry';
+import { applyFishDeform, createFishUniforms, type FishDeformParams } from './deform';
+import { FISH_PIVOT, type FishModel } from './model';
 import { computeSpine, headingAt, type SpineParams } from './spine';
-import { createBodyTextures, createFinTexture, type Pixels } from './textures';
 
 /** Fin rims trail the body by this much time (s) and tail-wave phase (rad). */
 const FIN_LAG_SEC = 0.12;
@@ -21,6 +19,11 @@ const BOB_HZ = 0.35;
 const SLUMP_ROLL = 0.26;
 /** ...and the long fins sag this far toward folded. */
 const SLUMP_FOLD = 0.35;
+/**
+ * The model's fins are fully spread, kept for a future flaring display; swimming about they
+ * are held a little closed, at about 85% of their full height.
+ */
+const REST_FOLD = 0.43;
 
 export interface FishView {
   readonly group: THREE.Group;
@@ -29,100 +32,70 @@ export interface FishView {
   dispose(): void;
 }
 
-function toTexture(
-  pixels: Pixels,
-  isColor: boolean,
-  wrapS: THREE.Wrapping,
-  wrapT: THREE.Wrapping,
-): THREE.DataTexture {
-  const texture = new THREE.DataTexture(pixels.data, pixels.width, pixels.height);
-  texture.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  texture.wrapS = wrapS;
-  texture.wrapT = wrapT;
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.needsUpdate = true;
-  return texture;
+export interface FishViewOptions {
+  /** The renderer's texture anisotropy limit. */
+  maxAnisotropy?: number;
 }
 
-export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARANCE): FishView {
+export function createFishView(model: FishModel, options: FishViewOptions = {}): FishView {
   const uniforms = createFishUniforms();
+  const { bodyColor, bodySurface, bodyNormal, fin: finTexture } = model.textures;
+  // The rays are fine, regular lines: without anisotropy they blur where a fin is seen at a
+  // slant.
+  finTexture.anisotropy = Math.min(8, options.maxAnisotropy ?? 1);
 
-  const bodyTextures = createBodyTextures();
-  const bodyColor = toTexture(
-    bodyTextures.color,
-    true,
-    THREE.ClampToEdgeWrapping,
-    THREE.RepeatWrapping,
-  );
-  const bodySurface = toTexture(
-    bodyTextures.surface,
-    false,
-    THREE.ClampToEdgeWrapping,
-    THREE.RepeatWrapping,
-  );
-  const bodyNormal = toTexture(
-    bodyTextures.normal,
-    false,
-    THREE.ClampToEdgeWrapping,
-    THREE.RepeatWrapping,
-  );
-  const finTexture = toTexture(
-    createFinTexture(),
-    true,
-    THREE.RepeatWrapping,
-    THREE.ClampToEdgeWrapping,
-  );
-  const textures = [bodyColor, bodySurface, bodyNormal, finTexture];
-
-  // Gloss, metal and iridescence come per scale from the surface map instead of being uniform,
-  // which is what made the first version look like plastic.
+  // Gloss, metal and the iridescence mask come per scale from the surface map (R: iridescence,
+  // G: roughness, B: metalness). Without a thickness map the film is the range's maximum: 300 nm
+  // at this IOR reflects green head-on and blue toward grazing, the reference's turquoise sheen.
+  // Thicker films cycle through magenta, which turns the blue flank purple; kept weak too.
   const bodyMaterial = new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
     map: bodyColor,
     normalMap: bodyNormal,
-    normalScale: new THREE.Vector2(0.8, 0.8),
     roughness: 1,
     roughnessMap: bodySurface,
     metalness: 1,
     metalnessMap: bodySurface,
-    iridescence: 1,
+    iridescence: 0.4,
     iridescenceMap: bodySurface,
-    iridescenceIOR: 1.6,
-    iridescenceThicknessRange: [250, 600],
-    clearcoat: 0.15,
-    clearcoatRoughness: 0.4,
+    iridescenceIOR: 1.3,
+    iridescenceThicknessRange: [100, 300],
   });
-  // Thin membrane: no metal, soft sheen at grazing angles, rays and see-through gaps from the map.
+  // The tail cap over the caudal's root shows the fin texture at the caudal's own UVs, opaque,
+  // finished like the fins.
+  const finRootMaterial = new THREE.MeshPhysicalMaterial({
+    map: finTexture,
+    metalness: 0,
+    roughness: 0.75,
+    specularIntensity: 0.5,
+  });
+  // Thin membrane: rays and see-through gaps from the map. Half the usual specular, or the
+  // sheen over a rough membrane veils the blue milky.
   const finMaterial = new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
     map: finTexture,
     transparent: true,
     side: THREE.DoubleSide,
     // Fins overlap each other; without depth writes overlapping fins blend instead of cutting.
     depthWrite: false,
     metalness: 0,
-    roughness: 0.55,
-    iridescence: 0.3,
-    iridescenceIOR: 1.3,
-    sheen: 0.5,
-    sheenColor: new THREE.Color(0xff6a80),
-    sheenRoughness: 0.6,
+    roughness: 0.75,
+    specularIntensity: 0.5,
   });
+  // Glassy eyes: the body atlas paints them, a clear coat makes them wet.
   const eyeMaterial = new THREE.MeshPhysicalMaterial({
-    vertexColors: true,
-    roughness: 0.1,
+    map: bodyColor,
+    roughness: 1,
+    roughnessMap: bodySurface,
+    metalness: 0,
     clearcoat: 1,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.08,
   });
-  for (const material of [bodyMaterial, finMaterial, eyeMaterial]) {
-    applyFishDeform(material, uniforms, appearance);
-  }
+  const materials = [bodyMaterial, finRootMaterial, finMaterial, eyeMaterial];
+  const deform: FishDeformParams = { pivot: FISH_PIVOT, pectoralHinge: model.pectoralHinge };
+  for (const material of materials) applyFishDeform(material, uniforms, deform);
 
-  const body = new THREE.Mesh(buildBodyGeometry(appearance), bodyMaterial);
-  const eyes = new THREE.Mesh(buildEyeGeometry(appearance), eyeMaterial);
-  const fins = new THREE.Mesh(buildFinGeometry(appearance), finMaterial);
+  const body = new THREE.Mesh(model.body, [bodyMaterial, finRootMaterial]);
+  const eyes = new THREE.Mesh(model.eyes, eyeMaterial);
+  const fins = new THREE.Mesh(model.fins, finMaterial);
   fins.renderOrder = 1;
   const group = new THREE.Group();
   group.add(body, eyes, fins);
@@ -139,7 +112,7 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
     tailAmplitude: 0,
     extraLagSec: 0,
     phaseLag: 0,
-    pivot: appearance.pivot,
+    pivot: FISH_PIVOT,
   };
 
   return {
@@ -185,13 +158,13 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
       // Phases are unwrapped in the sim; wrap here so float32 sin() keeps its precision.
       uniforms.uFinPhase.value = lerp(pose0.finPhase, pose.finPhase, a) % TAU;
       uniforms.uFinFlutter.value = lerp(pose0.finFlutter, pose.finFlutter, a);
-      uniforms.uFold.value = Math.max(smoothstep(1.2, 3.2, speed), SLUMP_FOLD * slump);
+      const fold = Math.max(smoothstep(1.2, 3.2, speed), SLUMP_FOLD * slump);
+      uniforms.uFold.value = lerp(REST_FOLD, 1, fold);
       uniforms.uPallor.value = lerp(pose0.pallor, pose.pallor, a);
     },
     dispose() {
-      for (const mesh of [body, eyes, fins]) mesh.geometry.dispose();
-      for (const material of [bodyMaterial, finMaterial, eyeMaterial]) material.dispose();
-      for (const texture of textures) texture.dispose();
+      for (const material of materials) material.dispose();
+      model.dispose();
     },
   };
 }

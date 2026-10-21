@@ -1,3 +1,4 @@
+import fishModelUrl from '../assets/fish/betta.glb?url';
 import { createDebugControls } from './debug/controls';
 import { createEventLog, describeValue } from './debug/event-log';
 import { createDebugOverlay, isDebugRequested } from './debug/overlay';
@@ -11,6 +12,7 @@ import { createLoop, pauseWhenHidden } from './platform/loop';
 import { createMemoryStore, loadMemory, memoryKey } from './platform/memory-store';
 import { resolveSeed } from './platform/seed';
 import { createSafeStorage } from './platform/storage';
+import { type FishModel, loadFishModel } from './render/fish/model';
 import { createRenderer } from './render/renderer';
 import { isAsleep } from './sim/habits';
 import { type Vec3, vec3 } from './sim/vec3';
@@ -40,7 +42,7 @@ function applySchedule(world: World, settings: Readonly<Settings>): void {
   world.schedule.lightsOffHour = settings.lightsOffHour;
 }
 
-function main(): void {
+function main(fishModel: FishModel): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#scene');
   if (!canvas) throw new Error('BettaByte: #scene canvas not found');
 
@@ -64,7 +66,7 @@ function main(): void {
   const memory = createMemoryStore(world, storage, loadMemory(world, storage, memoryAt), memoryAt);
   memory.start(window);
   const activity = trackActivity(window);
-  const renderer = createRenderer(canvas, { renderScale: settings.renderScale });
+  const renderer = createRenderer(canvas, fishModel, { renderScale: settings.renderScale });
   const pointer = trackPointer(window);
   const clicks = trackClicks(window);
   const glassPoint = vec3();
@@ -232,4 +234,8 @@ function main(): void {
   loop.start();
 }
 
-main();
+// The model ships with the wallpaper (Lively serves it from a local virtual host), so this
+// only fails on a broken build.
+loadFishModel(fishModelUrl)
+  .then(main)
+  .catch((error: unknown) => console.error('BettaByte: failed to start', error));

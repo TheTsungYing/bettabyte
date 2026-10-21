@@ -1057,7 +1057,9 @@ def export(path):
         export_attributes=True,
         export_extras=True,
         export_normals=True,
-        export_tangents=True,
+        # The wallpaper's deform shader bends normals but not tangents; three.js derives the
+        # tangent frame per pixel instead.
+        export_tangents=False,
         export_texcoords=True,
         export_materials="EXPORT",
         export_yup=True,

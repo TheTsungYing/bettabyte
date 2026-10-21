@@ -5,6 +5,7 @@ import { createDebugMarkers } from './debug-markers';
 import { createDecorView, type DecorView } from './decor';
 import { createEffects, type Effects } from './effects';
 import { createFishView } from './fish/fish-view';
+import type { FishModel } from './fish/model';
 import { createLighting, lightingFor } from './lighting';
 import { createNestView, type NestView } from './nest';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
@@ -66,7 +67,12 @@ const AIR_BAND = 0.07;
 const CAMERA_RISE = 0.04;
 const CAMERA_DIP = 0.04;
 
-export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptions = {}): Renderer {
+/** `fishModel` becomes the renderer's: it is disposed with it. */
+export function createRenderer(
+  canvas: HTMLCanvasElement,
+  fishModel: FishModel,
+  options: RendererOptions = {},
+): Renderer {
   let renderScale = options.renderScale ?? 1;
 
   const renderer = new THREE.WebGLRenderer({
@@ -91,7 +97,9 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.1, 30);
 
-  const fish = createFishView();
+  const fish = createFishView(fishModel, {
+    maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+  });
   scene.add(fish.group);
 
   const markers = createDebugMarkers();

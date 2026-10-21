@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FISH_APPEARANCE as A } from './appearance';
-import { injectFishDeform, injectFishPallor } from './deform';
+import { type FishDeformParams, injectFishDeform, injectFishPallor } from './deform';
+
+const A: FishDeformParams = { pivot: 0.4, pectoralHinge: { x: 0.06, y: -0.07, z: 0.08 } };
 
 describe('injectFishDeform', () => {
   it('hooks into the vertex shaders of the materials the fish uses', () => {

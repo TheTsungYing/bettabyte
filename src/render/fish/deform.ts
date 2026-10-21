@@ -1,8 +1,14 @@
 import type * as THREE from 'three';
 import { replaceOnce } from '../shader';
-import type { FishAppearance } from './appearance';
-import { pectoralHinge } from './geometry';
 import { createSpineBuffer, SPINE_JOINTS } from './spine';
+
+/** What the deform shader needs to know about the model. */
+export interface FishDeformParams {
+  /** Body coordinate u of the model origin: u = pivot - x (see model.ts). */
+  readonly pivot: number;
+  /** Where the +z pectoral fin hinges; the other mirrors it. */
+  readonly pectoralHinge: THREE.Vector3Like;
+}
 
 /** Shared by every fish material; the renderer writes them once per frame. */
 export interface FishUniforms {
@@ -36,10 +42,10 @@ const PEC_SWING = 0.55;
 
 const glslFloat = (value: number) => value.toFixed(5);
 
-function declarations(appearance: FishAppearance): string {
-  const hinge = pectoralHinge(appearance);
+function declarations(params: FishDeformParams): string {
+  const hinge = params.pectoralHinge;
   return /* glsl */ `
-#define FISH_PIVOT ${glslFloat(appearance.pivot)}
+#define FISH_PIVOT ${glslFloat(params.pivot)}
 #define FISH_JOINTS ${SPINE_JOINTS}
 #define FISH_FOLD_Y ${glslFloat(FOLD_Y)}
 #define FISH_FOLD_X ${glslFloat(FOLD_X)}
@@ -75,11 +81,13 @@ void fishSpineAt( float u, float finMix, out vec2 point, out float angle ) {
   point += vec2( -cos( angle ), sin( angle ) ) * beyond;
 }
 
-// aFin = ( distance from the fin base 0-1, part kind, side -1/+1 ).
+// aFin = ( distance from the fin base 0-1, part kind, side -1/+1 ). Kinds as FinKind in
+// model.ts; the gill parts (4, 5) ride with the body like kind 0.
 void fishDeform( inout vec3 p, inout vec3 n ) {
   float w = aFin.x;
   float kind = aFin.y;
   float side = aFin.z;
+  bool fin = kind > 0.5 && kind < 3.5;
   if ( kind > 1.5 && kind < 2.5 ) {
     // Pectoral flutter: swing about a vertical hinge where the fin meets the body.
     vec3 hinge = vec3( FISH_PEC_X, FISH_PEC_Y, FISH_PEC_Z * side );
@@ -89,14 +97,14 @@ void fishDeform( inout vec3 p, inout vec3 n ) {
     vec3 r = p - hinge;
     p = hinge + vec3( cs * r.x - ss * r.z, r.y, ss * r.x + cs * r.z );
     n = vec3( cs * n.x - ss * n.z, n.y, ss * n.x + cs * n.z );
-  } else if ( kind > 0.5 ) {
+  } else if ( fin ) {
     float fold = uFold * w;
     p.y *= 1.0 - FISH_FOLD_Y * fold;
     p.x -= FISH_FOLD_X * fold;
   }
   vec2 spine;
   float angle;
-  fishSpineAt( FISH_PIVOT - p.x, kind > 0.5 ? w : 0.0, spine, angle );
+  fishSpineAt( FISH_PIVOT - p.x, fin ? w : 0.0, spine, angle );
   float c = cos( angle );
   float s = sin( angle );
   // Rotate the cross-section with the spine (a yaw about +y), so the body never stretches.
@@ -107,11 +115,11 @@ void fishDeform( inout vec3 p, inout vec3 n ) {
 }
 
 /** Adds the swimming deformation to a built-in material's vertex shader source. */
-export function injectFishDeform(vertexShader: string, appearance: FishAppearance): string {
+export function injectFishDeform(vertexShader: string, params: FishDeformParams): string {
   let source = replaceOnce(
     vertexShader,
     '#include <common>',
-    `#include <common>\n${declarations(appearance)}`,
+    `#include <common>\n${declarations(params)}`,
   );
   source = replaceOnce(
     source,
@@ -152,11 +160,11 @@ uniform float uPallor;`,
 export function applyFishDeform(
   material: THREE.Material,
   uniforms: FishUniforms,
-  appearance: FishAppearance,
+  params: FishDeformParams,
 ): void {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = injectFishDeform(shader.vertexShader, appearance);
+    shader.vertexShader = injectFishDeform(shader.vertexShader, params);
     shader.fragmentShader = injectFishPallor(shader.fragmentShader);
   };
   // Every fish material injects the same code, so one cache key is enough.
