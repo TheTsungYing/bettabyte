@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { createWallClock } from '../platform/clock';
 import { DEFAULT_TEMPERAMENT } from '../sim/temperament';
 import { DEFAULT_MIND_TUNING } from '../sim/tuning';
 import { createWorld } from '../sim/world';
-import { SLIDERS } from './controls';
+import { SLIDERS, type TunableWorld } from './controls';
+
+function tunable(seed: number): TunableWorld {
+  const world = createWorld(seed);
+  return { mindTuning: world.mindTuning, temperament: world.temperament, clock: createWallClock() };
+}
 
 describe('debug sliders', () => {
   it('write into the live world, start at the defaults and reset to them', () => {
-    const world = createWorld(1);
+    const world = tunable(1);
     for (const spec of SLIDERS) {
       const initial = spec.read(world);
       expect(initial).toBeGreaterThanOrEqual(spec.min);
@@ -21,7 +27,7 @@ describe('debug sliders', () => {
   });
 
   it('never touch the shared defaults', () => {
-    const world = createWorld(2);
+    const world = tunable(2);
     for (const spec of SLIDERS) spec.write(world, spec.min);
     expect(createWorld(3).mindTuning).toEqual(DEFAULT_MIND_TUNING);
   });

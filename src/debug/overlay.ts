@@ -27,6 +27,8 @@ export interface OverlaySources {
   world: WorldView;
   /** Active pause reasons; empty while the loop runs. */
   pauseReasons(): Iterable<string>;
+  /** How the latest click was judged (single, double, drag), if any. */
+  clickVerdict?(): string | null;
 }
 
 export interface DebugOverlay {
@@ -95,11 +97,28 @@ export interface MindSnapshot {
   decisions: DecisionRow[];
 }
 
+/** The fish's day: the clock and light, its slower needs, and what is in the water. */
+export interface HabitsSnapshot {
+  /** Local time of day, e.g. `21:34`. */
+  time: string;
+  mode: string;
+  light: number;
+  warmth: number;
+  hunger: number;
+  air: number;
+  sleepiness: number;
+  activity: number;
+  pellets: number;
+  bed: string;
+  lastClick: string;
+}
+
 export interface PanelSnapshot {
   frame: FrameWindow;
   simTick: number;
   fish: FishSnapshot;
   mind: MindSnapshot;
+  habits: HabitsSnapshot;
   pauseReasons: string;
   render: RenderStatsView;
   viewWidth: number;
@@ -168,6 +187,37 @@ export function snapshotMind(world: WorldView): MindSnapshot {
   };
 }
 
+export function snapshotHabits(world: WorldView, clickVerdict: string | null): HabitsSnapshot {
+  const { mind } = world.fish;
+  const day = ((world.clockSec % 86400) + 86400) % 86400;
+  const hh = Math.floor(day / 3600);
+  const mm = Math.floor((day % 3600) / 60);
+  const bed = world.decor.perches[mind.sleepSpot];
+  const s = world.schedule;
+  return {
+    time: `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`,
+    mode: s.mode === 'sun' ? 'sun' : `timer ${s.lightsOnHour}-${s.lightsOffHour}`,
+    light: world.daylight.level,
+    warmth: world.daylight.warmth,
+    hunger: mind.hunger,
+    air: mind.air,
+    sleepiness: mind.sleepiness,
+    activity: world.daylight.circadian.activity,
+    pellets: world.food.count,
+    bed: bed ? bed.kind : 'none',
+    lastClick: `${world.lastClick}${clickVerdict ? ` (${clickVerdict})` : ''}`,
+  };
+}
+
+export function formatHabits(h: HabitsSnapshot): string[] {
+  return [
+    `day    ${h.time}  ${h.mode}  light ${h.light.toFixed(2)}  warm ${h.warmth.toFixed(2)}`,
+    `needs  hunger ${h.hunger.toFixed(2)}  air ${h.air.toFixed(2)}  sleepy ${h.sleepiness.toFixed(2)}  ` +
+      `active ${h.activity.toFixed(2)}`,
+    `water  pellets ${h.pellets}  bed ${h.bed}  click ${h.lastClick}`,
+  ];
+}
+
 const BAR_WIDTH = 10;
 
 function bar(value: number): string {
@@ -228,6 +278,7 @@ export function formatPanel(s: PanelSnapshot): string {
     `tail   ${fish.tailHz.toFixed(1)} Hz  amp ${fish.tailAmp.toFixed(2)}  thrust ${fish.thrust.toFixed(2)}`,
     `behav  ${fish.behavior} ${fish.behaviorSec.toFixed(1)} s  target (${target})`,
     ...formatMind(s.mind, fish.behavior),
+    ...formatHabits(s.habits),
     `draw   ${r.drawCalls} calls  ${r.triangles} tris  geo ${r.geometries}  tex ${r.textures}`,
     `view   ${s.viewWidth}x${s.viewHeight} dpr ${s.devicePixelRatio}  ratio ${r.pixelRatio.toFixed(2)}`,
     `gpu    ${r.gpu}`,
@@ -309,6 +360,7 @@ export function createDebugOverlay(
       simTick: sources.world.tick,
       fish: snapshotFish(sources.world),
       mind: snapshotMind(sources.world),
+      habits: snapshotHabits(sources.world, sources.clickVerdict?.() ?? null),
       pauseReasons: [...sources.pauseReasons()].join(', '),
       render: sources.renderStats,
       viewWidth: window.innerWidth,

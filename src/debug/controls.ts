@@ -1,11 +1,23 @@
 import { DEFAULT_TEMPERAMENT, type Temperament } from '../sim/temperament';
 import { DEFAULT_MIND_TUNING, type MindTuning } from '../sim/tuning';
 
+/** The clock the time sliders shift and speed up (see platform/clock.ts). */
+export interface DebugClock {
+  readonly speed: number;
+  readonly offsetHours: number;
+  setSpeed(speed: number): void;
+  setOffsetHours(hours: number): void;
+}
+
 /** The live tuning the sliders write into; the sim reads it every tick. */
 export interface TunableWorld {
   readonly mindTuning: MindTuning;
   readonly temperament: Temperament;
+  readonly clock: DebugClock;
 }
+
+/** Fast-forward choices: sim steps per real step. */
+const SPEEDS = [1, 10, 60] as const;
 
 export interface SliderSpec {
   label: string;
@@ -57,6 +69,25 @@ export const SLIDERS: readonly SliderSpec[] = [
     },
   },
   mindSlider('watch BL', 'watchDistance', 0.8, 3, 0.05),
+  {
+    // Jump to another time of day; the sim catches up on the gap like after a long pause.
+    label: 'hours +',
+    min: -12,
+    max: 12,
+    step: 0.5,
+    read: (world) => world.clock.offsetHours,
+    write: (world, value) => world.clock.setOffsetHours(value),
+    reset: (world) => world.clock.setOffsetHours(0),
+  },
+  {
+    label: 'speed 1/10/60',
+    min: 0,
+    max: SPEEDS.length - 1,
+    step: 1,
+    read: (world) => Math.max(SPEEDS.indexOf(world.clock.speed as (typeof SPEEDS)[number]), 0),
+    write: (world, value) => world.clock.setSpeed(SPEEDS[Math.round(value)] ?? 1),
+    reset: (world) => world.clock.setSpeed(1),
+  },
 ];
 
 export interface DebugControls {
@@ -70,9 +101,11 @@ export interface DebugControls {
  * for the browser preview.
  */
 export function createDebugControls(
-  world: TunableWorld,
+  sim: Omit<TunableWorld, 'clock'>,
+  clock: DebugClock,
   parent: HTMLElement = document.body,
 ): DebugControls {
+  const world: TunableWorld = { mindTuning: sim.mindTuning, temperament: sim.temperament, clock };
   const panel = document.createElement('div');
   panel.style.cssText = [
     'position:fixed',
