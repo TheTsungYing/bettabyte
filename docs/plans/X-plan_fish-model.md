@@ -3,7 +3,7 @@
 - **基準**：`v0.2.0`（`main`）
 - **目標**：用 Blender 做一條雙尾半月鬥魚，取代程式產生的魚，處理 [roadmap 待決事項](../roadmap.md#待決事項)「魚的模型改由 Blender 製作」。動作仍由現有程式驅動。最終由主人在桌布上驗收。
 - **分支**：`feat/fish-model`（worktree，和進行中的 `feat/habits-interaction` 分開）
-- **狀態**：主人已核准，實作中
+- **狀態**：完成，主人已在桌布裡驗收（2026-10-21）
 
 ## 白話摘要
 
@@ -141,4 +141,5 @@ Blender 階段在第 8 輪審查達到停止條件（九項全部 ≥ 7、沒有
   - 瀏覽器預覽（1920×1080、Intel UHD 770）：魚約 160 px 長；19 個 draw call（舊的魚 18）、約 3.2 萬個三角形、6 張貼圖；每幀工作 0.61 ms（最大 0.90）。游動、轉彎時身體和鰭跟著彎，沒有破面。
   - 頭部在桌布的光線下比 Blender 算圖暗，遠看接近黑色。量過：整條魚都比 Blender 預覽暗約 25%，頭和魚身的比例不變，是光從正上方照、我們看側面造成的。主人選擇只調模型、不動魚缸燈光：`HEAD_GAIN` 1.2（貼圖頭部 L* 12.7 → 15.9，桌布裡估計亮約 17%）。
   - 主人在桌布裡驗收魚的外觀，通過（2026-10-21）。
-  - 還沒做：Lively 資源量測和合併回 `main`，等 `feat/personality-learning` 完成後再做。
+  - 等階段 4（`feat/personality-learning`）合併後，rebase 到 `main`（`src/main.ts` 合併了記憶存檔和新的模型載入），完工檢查全部通過。
+  - Lively 資源量測：和舊版輪流量，GPU 不變，桌布處理程序樹 RAM 約 194 → 233 MB，仍在 250 MB 以下。數字見 [pitfalls/performance.md](../pitfalls/performance.md#blender-製作的魚模型)。
