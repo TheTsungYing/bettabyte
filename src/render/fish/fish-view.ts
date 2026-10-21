@@ -17,6 +17,10 @@ const BANK_MAX = 0.25;
 /** Gentle bob (BL, Hz) that fades in as the fish slows to a hover. */
 const BOB_AMPLITUDE = 0.02;
 const BOB_HZ = 0.35;
+/** Lying on a leaf or asleep: the body tilts this far (rad, about 15 degrees) onto one side. */
+const SLUMP_ROLL = 0.26;
+/** ...and the long fins sag this far toward folded. */
+const SLUMP_FOLD = 0.35;
 
 export interface FishView {
   readonly group: THREE.Group;
@@ -159,7 +163,8 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
         hermite(k0.position.z, k0.velocity.z, k.position.z, k.velocity.z, dt, a),
       );
       const bank = BANK_GAIN * heading.rate * Math.min(speed + 0.3, 3);
-      const roll = -clamp(bank, -BANK_MAX, BANK_MAX);
+      const slump = lerp(pose0.slump, pose.slump, a);
+      const roll = -clamp(bank, -BANK_MAX, BANK_MAX) + SLUMP_ROLL * slump;
       // Yaw comes from the same smooth curve the spine uses, so head and body agree.
       group.rotation.set(roll, heading.yaw, lerp(k0.pitch, k.pitch, a));
       group.scale.setScalar(bl);
@@ -180,7 +185,8 @@ export function createFishView(appearance: FishAppearance = DEFAULT_FISH_APPEARA
       // Phases are unwrapped in the sim; wrap here so float32 sin() keeps its precision.
       uniforms.uFinPhase.value = lerp(pose0.finPhase, pose.finPhase, a) % TAU;
       uniforms.uFinFlutter.value = lerp(pose0.finFlutter, pose.finFlutter, a);
-      uniforms.uFold.value = smoothstep(1.2, 3.2, speed);
+      uniforms.uFold.value = Math.max(smoothstep(1.2, 3.2, speed), SLUMP_FOLD * slump);
+      uniforms.uPallor.value = lerp(pose0.pallor, pose.pallor, a);
     },
     dispose() {
       for (const mesh of [body, eyes, fins]) mesh.geometry.dispose();

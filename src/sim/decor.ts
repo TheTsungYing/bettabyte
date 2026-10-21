@@ -51,7 +51,7 @@ export const OBSTACLE_HAMMOCK = 0;
 export const OBSTACLE_PLANT = 1;
 
 /** Perching fish float this far (BL) above their leaf. */
-const LEAF_CLEARANCE = 0.17;
+const LEAF_CLEARANCE = 0.22;
 
 /**
  * The tank's fixed furnishings, in body lengths from the walls so they scale with the fish. The
@@ -140,7 +140,7 @@ function leafUnder(spot: Vec3, yaw: number, bl: number): Leaf {
     yaw,
     pitch: 0.06,
     length: 1.15 * bl,
-    width: 0.55 * bl,
+    width: 0.7 * bl,
   };
 }
 

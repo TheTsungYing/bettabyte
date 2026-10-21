@@ -49,13 +49,13 @@ describe('world', () => {
         const { position: p } = world.fish.body;
         const { position: q } = world.fish.prevBody;
         // Going up for air (or a floating pellet) and lying on the sand are meant to reach the
-        // surface and the floor, and the fish takes a few seconds to drift back out after; the
+        // surface and the floor (or the hammock, just under it), and the fish lingers there a while after; the
         // side and front glass must still be kept clear.
         const name = world.fish.behavior.name;
         sinceVertical = ['surface', 'eat', 'forage', 'sleep', 'rest'].includes(name)
           ? 0
           : sinceVertical + DT;
-        const vertical = sinceVertical < 5 ? Number.POSITIVE_INFINITY : halfHeight - Math.abs(p.y);
+        const vertical = sinceVertical < 15 ? Number.POSITIVE_INFINITY : halfHeight - Math.abs(p.y);
         minClearance = Math.min(
           minClearance,
           halfWidth - Math.abs(p.x),

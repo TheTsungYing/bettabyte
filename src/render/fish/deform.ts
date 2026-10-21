@@ -14,6 +14,8 @@ export interface FishUniforms {
   uFinFlutter: { value: number };
   /** 0-1: how far the long fins are swept back by speed. */
   uFold: { value: number };
+  /** 0-1: night pallor of a sleeping betta (washed-out colour). */
+  uPallor: { value: number };
 }
 
 export function createFishUniforms(): FishUniforms {
@@ -23,6 +25,7 @@ export function createFishUniforms(): FishUniforms {
     uFinPhase: { value: 0 },
     uFinFlutter: { value: 0 },
     uFold: { value: 0 },
+    uPallor: { value: 0 },
   };
 }
 
@@ -122,6 +125,29 @@ export function injectFishDeform(vertexShader: string, appearance: FishAppearanc
   );
 }
 
+/**
+ * Bettas pale at night: colour drains toward a lighter grey. Applied to the base colour, so
+ * lighting and the metallic sheen still work on top.
+ */
+export function injectFishPallor(fragmentShader: string): string {
+  const source = replaceOnce(
+    fragmentShader,
+    '#include <common>',
+    `#include <common>
+uniform float uPallor;`,
+  );
+  return replaceOnce(
+    source,
+    '#include <map_fragment>',
+    `#include <map_fragment>
+{
+  float fishLuma = dot( diffuseColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+  vec3 fishPale = vec3( fishLuma ) * 1.15 + 0.03;
+  diffuseColor.rgb = mix( diffuseColor.rgb, fishPale, uPallor * 0.45 );
+}`,
+  );
+}
+
 /** Makes `material` swim: shared uniforms, injected vertex code. */
 export function applyFishDeform(
   material: THREE.Material,
@@ -131,6 +157,7 @@ export function applyFishDeform(
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = injectFishDeform(shader.vertexShader, appearance);
+    shader.fragmentShader = injectFishPallor(shader.fragmentShader);
   };
   // Every fish material injects the same code, so one cache key is enough.
   material.customProgramCacheKey = () => 'bettabyte-fish-deform';

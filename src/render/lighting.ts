@@ -1,0 +1,140 @@
+import { clamp, lerp } from '../sim/math';
+
+/** An sRGB colour as 0-1 components (what ends up on screen). */
+export interface Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+/**
+ * Everything the tank's look takes from the time of day. Colours are sRGB; the tank hands
+ * them to three in the right colour space (fog and the raw backdrop shader both write them
+ * straight to the screen, see docs/pitfalls/threejs.md).
+ */
+export interface Lighting {
+  hemiIntensity: number;
+  hemiSky: Rgb;
+  hemiGround: Rgb;
+  topIntensity: number;
+  top: Rgb;
+  rimIntensity: number;
+  rim: Rgb;
+  environment: number;
+  waterTop: Rgb;
+  /** The horizon of the backdrop, and the fog: they must match exactly. */
+  water: Rgb;
+  waterDeep: Rgb;
+  glow: Rgb;
+  /** The strip of air above the water. */
+  air: Rgb;
+  /** Underside of the water surface. */
+  surface: Rgb;
+  /** Multiplier on the fish's shadow. */
+  shadow: number;
+}
+
+function rgb(hex: number): Rgb {
+  return { r: ((hex >> 16) & 255) / 255, g: ((hex >> 8) & 255) / 255, b: (hex & 255) / 255 };
+}
+
+export function createLighting(): Lighting {
+  return {
+    hemiIntensity: 0,
+    hemiSky: rgb(0),
+    hemiGround: rgb(0),
+    topIntensity: 0,
+    top: rgb(0),
+    rimIntensity: 0,
+    rim: rgb(0),
+    environment: 0,
+    waterTop: rgb(0),
+    water: rgb(0),
+    waterDeep: rgb(0),
+    glow: rgb(0),
+    air: rgb(0),
+    surface: rgb(0),
+    shadow: 0,
+  };
+}
+
+/** Day is the look the earlier phases were tuned with; night is moonlight, about a quarter as bright. */
+const DAY = {
+  hemiIntensity: 0.9,
+  hemiSky: rgb(0xcfefff),
+  hemiGround: rgb(0x3a3020),
+  topIntensity: 2.4,
+  top: rgb(0xfff4e6),
+  rimIntensity: 0.7,
+  rim: rgb(0x7fd0ff),
+  environment: 1,
+  waterTop: rgb(0x1f5560),
+  water: rgb(0x0b2a30),
+  waterDeep: rgb(0x05141a),
+  glow: { r: 0.05, g: 0.07, b: 0.07 },
+  air: rgb(0x13222a),
+  surface: rgb(0x5f9aa3),
+  shadow: 1,
+};
+
+const NIGHT = {
+  hemiIntensity: 0.35,
+  hemiSky: rgb(0x9db8ff),
+  hemiGround: rgb(0x101828),
+  topIntensity: 0.7,
+  top: rgb(0xb4c8ff),
+  rimIntensity: 0.4,
+  rim: rgb(0x6f9dff),
+  environment: 0.45,
+  waterTop: rgb(0x0f2338),
+  water: rgb(0x071624),
+  waterDeep: rgb(0x020912),
+  glow: { r: 0.012, g: 0.018, b: 0.035 },
+  air: rgb(0x05080e),
+  surface: rgb(0x23405e),
+  shadow: 0.35,
+};
+
+/** Halfway through lights-on or lights-off the light warms, like a sunrise or sunset. */
+const WARM_TOP = rgb(0xffb878);
+const WARM_WATER = rgb(0x3d3a2c);
+const WARM_TOP_MIX = 0.6;
+const WARM_WATER_MIX = 0.3;
+
+function mix(out: Rgb, a: Rgb, b: Rgb, t: number): Rgb {
+  out.r = lerp(a.r, b.r, t);
+  out.g = lerp(a.g, b.g, t);
+  out.b = lerp(a.b, b.b, t);
+  return out;
+}
+
+/** The tank's look for a light `level` (0 night, 1 day) and `warmth` (0-1). */
+export function lightingFor(level: number, warmth: number, out: Lighting): Lighting {
+  const t = clamp(level, 0, 1);
+  const w = clamp(warmth, 0, 1);
+  out.hemiIntensity = lerp(NIGHT.hemiIntensity, DAY.hemiIntensity, t);
+  mix(out.hemiSky, NIGHT.hemiSky, DAY.hemiSky, t);
+  mix(out.hemiGround, NIGHT.hemiGround, DAY.hemiGround, t);
+  out.topIntensity = lerp(NIGHT.topIntensity, DAY.topIntensity, t);
+  mix(out.top, NIGHT.top, DAY.top, t);
+  mix(out.top, out.top, WARM_TOP, w * WARM_TOP_MIX);
+  out.rimIntensity = lerp(NIGHT.rimIntensity, DAY.rimIntensity, t);
+  mix(out.rim, NIGHT.rim, DAY.rim, t);
+  out.environment = lerp(NIGHT.environment, DAY.environment, t);
+  mix(out.waterTop, NIGHT.waterTop, DAY.waterTop, t);
+  mix(out.waterTop, out.waterTop, WARM_WATER, w * WARM_WATER_MIX);
+  mix(out.water, NIGHT.water, DAY.water, t);
+  mix(out.water, out.water, WARM_WATER, w * WARM_WATER_MIX * 0.5);
+  mix(out.waterDeep, NIGHT.waterDeep, DAY.waterDeep, t);
+  mix(out.glow, NIGHT.glow, DAY.glow, t);
+  mix(out.air, NIGHT.air, DAY.air, t);
+  mix(out.surface, NIGHT.surface, DAY.surface, t);
+  mix(out.surface, out.surface, WARM_TOP, w * WARM_WATER_MIX);
+  out.shadow = lerp(NIGHT.shadow, DAY.shadow, t);
+  return out;
+}
+
+/** Relative luminance of an sRGB colour (rough, for tests and the debug panel). */
+export function luminance(c: Rgb): number {
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+}

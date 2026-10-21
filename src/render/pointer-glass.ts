@@ -8,6 +8,7 @@ const direction = new THREE.Vector3();
 /**
  * Where the pointer touches the front glass (z = +halfDepth), in tank coordinates: the owner's
  * finger outside the tank. `x`, `y` are normalized device coordinates (+y up). Writes `out`.
+ * `above` lets the point rise that far over the water (a click in the strip of air feeds).
  */
 export function pointerToGlass(
   camera: THREE.PerspectiveCamera,
@@ -15,6 +16,7 @@ export function pointerToGlass(
   x: number,
   y: number,
   out: Vec3,
+  above = 0,
 ): Vec3 {
   ndc.set(x, y, 0.5).unproject(camera);
   direction.copy(ndc).sub(camera.position);
@@ -22,7 +24,7 @@ export function pointerToGlass(
   // The frame shows a margin past the tank; a pointer there is held at the edge of the glass,
   // or the fish would remember (and go looking for) a spot outside its tank.
   out.x = clamp(camera.position.x + direction.x * t, -bounds.halfWidth, bounds.halfWidth);
-  out.y = clamp(camera.position.y + direction.y * t, -bounds.halfHeight, bounds.halfHeight);
+  out.y = clamp(camera.position.y + direction.y * t, -bounds.halfHeight, bounds.halfHeight + above);
   out.z = bounds.halfDepth;
   return out;
 }

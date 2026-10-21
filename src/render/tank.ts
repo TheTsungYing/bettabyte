@@ -3,12 +3,20 @@ import * as THREE from 'three';
 import { clamp, smoothstep } from '../sim/math';
 import { createRng } from '../sim/rng';
 import type { TankBounds } from '../sim/world';
+import type { Lighting, Rgb } from './lighting';
 import { replaceOnce } from './shader';
 
 /** sRGB hex colours of the water; fogged objects fade to exactly `water` on screen. */
 const WATER = 0x0b2a30;
 const WATER_TOP = 0x1f5560;
 const WATER_DEEP = 0x05141a;
+const AIR = 0x13222a;
+/** Rings on the surface: how many at once, how fast they spread (sim units/s) and how long they last. */
+const RIPPLES = 4;
+const RIPPLE_SPEED = 0.12;
+const RIPPLE_SEC = 1.6;
+/** The surface sheet reaches this many half-depths behind the centre. */
+const SURFACE_BACK = 6;
 const SURFACE_GLOW = new THREE.Vector3(0.05, 0.07, 0.07);
 const SAND_LIGHT = 0x7a705c;
 const SAND_DARK = 0x37332b;
@@ -31,6 +39,14 @@ export interface Tank {
   fitBackdrop(camera: THREE.PerspectiveCamera): void;
   /** Moves the soft shadow under the fish, stretched along its heading; `bodyLength` scales it. */
   placeShadow(fish: THREE.Vector3, yaw: number, bodyLength: number): void;
+  /** Applies the time of day's light. */
+  setLighting(lighting: Readonly<Lighting>): void;
+  /** Starts a ring on the water surface at (x, z); `timeSec` is the render clock. */
+  addRipple(x: number, z: number, timeSec: number, strength: number): void;
+  /** Animates the surface (shimmer and ripples). */
+  updateSurface(timeSec: number): void;
+  /** Height of the sand at (x, z): where pellets come to rest. */
+  floorAt(x: number, z: number): number;
   dispose(): void;
 }
 
@@ -47,6 +63,11 @@ function srgb(hex: number): THREE.Color {
   return new THREE.Color().setHex(hex, THREE.LinearSRGBColorSpace);
 }
 
+/** Writes an sRGB colour into a uniform read verbatim by a raw shader. */
+function setRaw(color: THREE.Color, c: Readonly<Rgb>): void {
+  color.setRGB(c.r, c.g, c.b, THREE.LinearSRGBColorSpace);
+}
+
 function createBackdrop(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
   const material = new THREE.ShaderMaterial({
     uniforms: {
@@ -55,6 +76,8 @@ function createBackdrop(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
       uDeep: { value: srgb(WATER_DEEP) },
       uGlow: { value: SURFACE_GLOW },
       uHorizonY: { value: 0.4 },
+      uAir: { value: srgb(AIR) },
+      uWaterLine: { value: 1.1 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -69,6 +92,8 @@ function createBackdrop(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
       uniform vec3 uDeep;
       uniform vec3 uGlow;
       uniform float uHorizonY;
+      uniform vec3 uAir;
+      uniform float uWaterLine;
       varying vec2 vUv;
       void main() {
         float y = vUv.y;
@@ -80,6 +105,10 @@ function createBackdrop(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
         color += uGlow * glow;
         float vignette = smoothstep( 1.25, 0.3, length( ( vUv - 0.5 ) * vec2( 1.2, 1.0 ) ) );
         color *= mix( 0.65, 1.0, vignette );
+        // Above the water line: air over the tank, a dim room behind the glass.
+        float above = smoothstep( uWaterLine, uWaterLine + 0.002, y );
+        vec3 air = uAir * mix( 1.0, 0.75, smoothstep( uWaterLine, 1.0, y ) );
+        color = mix( color, air * mix( 0.8, 1.0, vignette ), above );
         // Dither so the 8-bit gradient does not band.
         float noise = fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
         gl_FragColor = vec4( color + ( noise - 0.5 ) / 255.0, 1.0 );
@@ -123,6 +152,68 @@ function createSandMaterial(): THREE.MeshLambertMaterial {
   };
   material.customProgramCacheKey = () => 'bettabyte-sand';
   return material;
+}
+
+/**
+ * The underside of the water surface, seen from just below: a faint shimmering sheet, brightest
+ * along the front edge where it meets the glass, with rings where the fish gulps air or food
+ * lands.
+ */
+function createSurface(bounds: TankBounds): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
+  const ripples: THREE.Vector4[] = [];
+  for (let i = 0; i < RIPPLES; i++) ripples.push(new THREE.Vector4(0, 0, RIPPLE_SEC, 0));
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: srgb(0x5f9aa3) },
+      uTime: { value: 0 },
+      uFront: { value: bounds.halfDepth },
+      uBack: { value: -bounds.halfDepth * SURFACE_BACK },
+      uRipples: { value: ripples },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorld;
+      void main() {
+        vec4 world = modelMatrix * vec4( position, 1.0 );
+        vWorld = world.xyz;
+        gl_Position = projectionMatrix * viewMatrix * world;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uTime;
+      uniform float uFront;
+      uniform float uBack;
+      uniform vec4 uRipples[ ${RIPPLES} ];
+      varying vec3 vWorld;
+      void main() {
+        float front = smoothstep( uBack, uFront, vWorld.z );
+        float shimmer = 0.5 + 0.5 * sin( vWorld.x * 23.0 + uTime * 1.3 ) * sin( vWorld.z * 31.0 - uTime * 0.9 );
+        float ring = 0.0;
+        for ( int i = 0; i < ${RIPPLES}; i++ ) {
+          vec4 r = uRipples[ i ];
+          float d = length( vWorld.xz - r.xy );
+          float edge = r.z * ${RIPPLE_SPEED.toFixed(3)};
+          float band = exp( -pow( ( d - edge ) / 0.012, 2.0 ) );
+          ring += band * r.w * ( 1.0 - smoothstep( 0.0, ${RIPPLE_SEC.toFixed(2)}, r.z ) );
+        }
+        float meniscus = smoothstep( uFront - 0.03, uFront, vWorld.z );
+        float alpha = 0.08 + 0.22 * front + 0.1 * shimmer * front + 0.35 * meniscus + 0.6 * ring;
+        vec3 color = uColor * ( 0.75 + 0.45 * shimmer + 0.5 * meniscus + 0.8 * ring );
+        gl_FragColor = vec4( color, clamp( alpha, 0.0, 0.85 ) );
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  // Wider and deeper than the tank so its edges never show; it fades out behind the back glass.
+  const back = bounds.halfDepth * SURFACE_BACK;
+  const geometry = new THREE.PlaneGeometry(bounds.halfWidth * 6, bounds.halfDepth + back);
+  geometry.rotateX(-Math.PI / 2);
+  geometry.translate(0, bounds.halfHeight, (bounds.halfDepth - back) / 2);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.renderOrder = 2;
+  return mesh;
 }
 
 function createSand(noise: NoiseFunction2D, baseY: number): THREE.Mesh {
@@ -224,7 +315,8 @@ export function createTank(
   const environment = createEnvironment(renderer);
   scene.environment = environment.texture;
 
-  scene.add(new THREE.HemisphereLight(0xcfefff, 0x3a3020, 0.9));
+  const hemi = new THREE.HemisphereLight(0xcfefff, 0x3a3020, 0.9);
+  scene.add(hemi);
   const top = new THREE.DirectionalLight(0xfff4e6, 2.4);
   top.position.set(0.8, 6, 2.5);
   scene.add(top);
@@ -236,7 +328,11 @@ export function createTank(
   const backdrop = createBackdrop();
   const sand = createSand(noise, baseY);
   const shadow = createShadow();
-  scene.add(backdrop, sand, shadow);
+  const surface = createSurface(bounds);
+  scene.add(backdrop, sand, shadow, surface);
+  let shadowScale = 1;
+  let nextRipple = 0;
+  const rippleStart: number[] = new Array<number>(RIPPLES).fill(Number.NEGATIVE_INFINITY);
 
   const horizon = new THREE.Vector3();
   return {
@@ -246,6 +342,9 @@ export function createTank(
       fog.far = fog.near + FOG_DEPTH;
       horizon.set(0, baseY + SAND_RISE, SAND_BACK).project(camera);
       backdrop.material.uniforms.uHorizonY.value = clamp(horizon.y * 0.5 + 0.5, 0.05, 0.95);
+      // The water line is where the surface meets the front glass.
+      horizon.set(0, bounds.halfHeight, bounds.halfDepth).project(camera);
+      backdrop.material.uniforms.uWaterLine.value = horizon.y * 0.5 + 0.5;
     },
     placeShadow(fish, yaw, bodyLength) {
       const floor = baseY + sandRise(fish.z) + sandHeight(noise, fish.x, fish.z);
@@ -261,10 +360,50 @@ export function createTank(
       );
       shadow.rotation.y = yaw;
       shadow.scale.set(bodyLength * 1.8 * spread, 1, bodyLength * 1.8 * spread);
-      shadow.material.uniforms.uOpacity.value = 0.32 * (1 - smoothstep(0, 1.6, height));
+      shadow.material.uniforms.uOpacity.value =
+        0.32 * shadowScale * (1 - smoothstep(0, 1.6, height));
+    },
+    setLighting(l) {
+      hemi.intensity = l.hemiIntensity;
+      hemi.color.setRGB(l.hemiSky.r, l.hemiSky.g, l.hemiSky.b, THREE.SRGBColorSpace);
+      hemi.groundColor.setRGB(l.hemiGround.r, l.hemiGround.g, l.hemiGround.b, THREE.SRGBColorSpace);
+      top.intensity = l.topIntensity;
+      top.color.setRGB(l.top.r, l.top.g, l.top.b, THREE.SRGBColorSpace);
+      rim.intensity = l.rimIntensity;
+      rim.color.setRGB(l.rim.r, l.rim.g, l.rim.b, THREE.SRGBColorSpace);
+      scene.environmentIntensity = l.environment;
+      const u = backdrop.material.uniforms;
+      setRaw(u.uTop.value, l.waterTop);
+      setRaw(u.uHorizon.value, l.water);
+      setRaw(u.uDeep.value, l.waterDeep);
+      u.uGlow.value.set(l.glow.r, l.glow.g, l.glow.b);
+      setRaw(u.uAir.value, l.air);
+      // Fog colour reaches the screen unchanged (fog mixes after the colour-space conversion),
+      // so it is given as sRGB to land exactly on the backdrop's horizon.
+      fog.color.setRGB(l.water.r, l.water.g, l.water.b, THREE.SRGBColorSpace);
+      setRaw(surface.material.uniforms.uColor.value, l.surface);
+      shadowScale = l.shadow;
+    },
+    addRipple(x, z, timeSec, strength) {
+      const ripple = surface.material.uniforms.uRipples.value[nextRipple] as THREE.Vector4;
+      ripple.set(x, z, 0, strength);
+      rippleStart[nextRipple] = timeSec;
+      nextRipple = (nextRipple + 1) % RIPPLES;
+    },
+    updateSurface(timeSec) {
+      const u = surface.material.uniforms;
+      u.uTime.value = timeSec;
+      const ripples = u.uRipples.value as THREE.Vector4[];
+      for (let i = 0; i < RIPPLES; i++) {
+        const ripple = ripples[i] as THREE.Vector4;
+        ripple.z = Math.min(timeSec - (rippleStart[i] ?? 0), RIPPLE_SEC);
+      }
+    },
+    floorAt(x, z) {
+      return baseY + sandRise(z) + sandHeight(noise, x, z);
     },
     dispose() {
-      for (const mesh of [backdrop, sand, shadow]) {
+      for (const mesh of [backdrop, sand, shadow, surface]) {
         mesh.geometry.dispose();
         (mesh.material as THREE.Material).dispose();
       }

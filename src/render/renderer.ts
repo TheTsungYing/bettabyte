@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import { clamp } from '../sim/math';
 import type { TankBounds, Vec3, WorldView } from '../sim/world';
 import { createDebugMarkers } from './debug-markers';
+import { createDecorView, type DecorView } from './decor';
+import { createEffects, type Effects } from './effects';
 import { createFishView } from './fish/fish-view';
+import { createLighting, lightingFor } from './lighting';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
 import { createTank, type Tank } from './tank';
 
@@ -34,6 +37,8 @@ export interface Renderer {
   setDebugVisible(visible: boolean): void;
   /** Projects a normalized pointer position (+y up) onto the front glass of `bounds`. */
   pointerToGlass(x: number, y: number, bounds: TankBounds, out: Vec3): Vec3;
+  /** Like `pointerToGlass`, but a click in the strip of air above the water stays above it. */
+  clickToGlass(x: number, y: number, bounds: TankBounds, out: Vec3): Vec3;
   /** Sim units on the front glass per CSS pixel, for converting pointer travel. */
   glassUnitsPerPixel(bounds: TankBounds): number;
   readonly stats: Readonly<RenderStats>;
@@ -54,6 +59,8 @@ function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext): string {
 
 const CAMERA_FOV_DEG = 40;
 const FRAME_MARGIN = 1.1;
+/** The water line sits this far (fraction of the screen height) below the top edge. */
+const AIR_BAND = 0.07;
 /** Camera sits a touch above the middle and looks a touch down, like eyes level with the tank. */
 const CAMERA_RISE = 0.04;
 const CAMERA_DIP = 0.04;
@@ -91,6 +98,9 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
 
   let tank: Tank | null = null;
   let tankBounds: TankBounds | null = null;
+  let decor: DecorView | null = null;
+  let effects: Effects | null = null;
+  const lighting = createLighting();
 
   function ensureTank(bounds: TankBounds): void {
     if (tankBounds === bounds) return;
@@ -100,14 +110,29 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     fitCamera();
   }
 
+  function ensureScenery(world: WorldView, current: Tank): void {
+    if (decor) return;
+    decor = createDecorView(world.decor, world.bounds);
+    effects = createEffects(current);
+    scene.add(decor.group, effects.group);
+  }
+
+  /**
+   * Frames the tank with a strip of air above the water at the top of the screen (where a
+   * click feeds). Wide screens show more sand rather than more air.
+   */
   function fitCamera(): void {
     const bounds = tankBounds;
     if (!bounds) return;
     const halfFov = THREE.MathUtils.degToRad(CAMERA_FOV_DEG / 2);
-    const halfExtent = Math.max(bounds.halfHeight, bounds.halfWidth / camera.aspect);
-    const distance = (halfExtent * FRAME_MARGIN) / Math.tan(halfFov) + bounds.halfDepth;
-    camera.position.set(0, bounds.halfHeight * CAMERA_RISE, distance);
-    camera.lookAt(0, -bounds.halfHeight * CAMERA_DIP, 0);
+    const h = bounds.halfHeight;
+    // Height needed at the front glass: margin below the sand line, the air band above water.
+    const needed = (h + h * FRAME_MARGIN) / (2 * (1 - AIR_BAND));
+    const halfExtent = Math.max(needed, (bounds.halfWidth * FRAME_MARGIN) / camera.aspect);
+    const centre = h - halfExtent * (1 - 2 * AIR_BAND);
+    const distance = halfExtent / Math.tan(halfFov) + bounds.halfDepth;
+    camera.position.set(0, centre + h * CAMERA_RISE, distance);
+    camera.lookAt(0, centre - h * CAMERA_DIP, 0);
     camera.updateMatrixWorld();
     tank?.fitBackdrop(camera);
   }
@@ -128,6 +153,13 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
   return {
     render(world, alpha, timeSec) {
       ensureTank(world.bounds);
+      if (tank) {
+        ensureScenery(world, tank);
+        lightingFor(world.daylight.level, world.daylight.warmth, lighting);
+        tank.setLighting(lighting);
+        tank.updateSurface(timeSec);
+      }
+      effects?.update(world, timeSec);
       fish.update(world, alpha, timeSec);
       tank?.placeShadow(fish.group.position, fish.group.rotation.y, world.tuning.bodyLength);
       markers.update(world, fish.group, timeSec);
@@ -150,6 +182,10 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
       ensureTank(bounds);
       return pointerToGlass(camera, bounds, x, y, out);
     },
+    clickToGlass(x, y, bounds, out) {
+      ensureTank(bounds);
+      return pointerToGlass(camera, bounds, x, y, out, bounds.halfHeight);
+    },
     glassUnitsPerPixel(bounds) {
       ensureTank(bounds);
       return glassUnitsPerPixel(camera, bounds, canvas.clientHeight);
@@ -158,6 +194,8 @@ export function createRenderer(canvas: HTMLCanvasElement, options: RendererOptio
     dispose() {
       fish.dispose();
       tank?.dispose();
+      decor?.dispose();
+      effects?.dispose();
       markers.dispose();
       renderer.dispose();
     },
