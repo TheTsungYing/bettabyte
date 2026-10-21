@@ -363,8 +363,8 @@ export function startBehavior(
   state.hold = 0;
   state.peck = false;
   state.curious = false;
-  state.dartAt = 0;
-  state.dartSide = 0;
+  state.nextAt = 0;
+  state.side = 1;
   switch (kind) {
     case 'explore':
       pickExploreTarget(ctx, state);

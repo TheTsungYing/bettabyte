@@ -75,9 +75,10 @@ export interface BehaviorState {
   peck: boolean;
   /** explore: heading for a corner the fish has not seen lately; it looks round on arrival. */
   curious: boolean;
-  /** beg: when (elapsed) the next sideways dart may come, and its offset (BL, signed). */
-  dartAt: number;
-  dartSide: number;
+  /** nest: when (elapsed) the next spit of bubbles comes. */
+  nextAt: number;
+  /** beg: which way (+1 or -1) the fish turns its side to the owner. */
+  side: number;
 }
 
 export interface BehaviorContext {
@@ -163,8 +164,8 @@ export function createBehavior(position: Readonly<Vec3>, yaw: number): BehaviorS
     hold: 0,
     peck: false,
     curious: false,
-    dartAt: 0,
-    dartSide: 0,
+    nextAt: 0,
+    side: 1,
   };
 }
 

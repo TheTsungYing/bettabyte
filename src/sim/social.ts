@@ -9,7 +9,7 @@ import {
 } from './behavior-kit';
 import { OBSTACLE_HAMMOCK } from './decor';
 import { forwardOf } from './locomotion';
-import { clamp, lerp, smoothingFactor, smoothstep, TAU } from './math';
+import { clamp, lerp, smoothstep, TAU } from './math';
 import { tameness } from './memory';
 import { gulpAir } from './mind';
 import { growNest, hasNest } from './nest';
@@ -35,17 +35,26 @@ export const BEG_COOLDOWN_SEC = 600;
 const BEG_FRONT = 0.8;
 /** It stays at least this far (BL) below the surface while it bobs. */
 const BEG_BELOW_SURFACE = 0.8;
-/** The dance: up and down once a second, the anchor swinging this far (BL) either way. */
-const BOB_HZ = 1;
-const BOB_REACH = 0.4;
-const BEG_PULL = 5;
-/** A dart to the side: how far (BL), how long (s), and how often it may come (s). */
-const DART_REACH = 0.5;
-const DART_SEC = 0.6;
-const DART_EVERY_MIN = 2;
-const DART_EVERY_MAX = 4;
-/** How fast (per second) the dance follows the pointer along the glass. */
-const BEG_FOLLOW_RATE = 1.2;
+/**
+ * The dance: a slow rocking, the nose rising as the body lifts and dipping as it sinks, about
+ * once every two seconds, with a gentle sway side to side. Small and unhurried: at the sim's
+ * 10 Hz anything quicker reads as twitching.
+ */
+const BOB_HZ = 0.5;
+/** Rise and fall of the anchor (BL either way) and the rocking of the nose (rad either way). */
+const BOB_REACH = 0.3;
+const BOB_PITCH = 0.2;
+const SWAY_HZ = 0.2;
+const SWAY_REACH = 0.25;
+/** A soft pull, so the body lags the anchor a little and moves smoothly. */
+const BEG_PULL = 2.5;
+/** Turned this far (rad) from facing the owner, so its side shows. */
+const BEG_ANGLE = 0.75;
+/** It dances on the spot while the pointer wanders within this (BL), and swims after it beyond. */
+const FOLLOW_SLACK = 0.6;
+const FOLLOW_SPEED = 0.8;
+/** Tail beat while dancing (see gait: excite): livelier than hovering, not frantic. */
+const BEG_EXCITE = 0.7;
 /** Give up when the owner has not been seen for this long (s). */
 const BEG_LOST_SEC = 3;
 
@@ -82,14 +91,14 @@ function begSpot(ctx: BehaviorContext, out: { x: number; y: number; z: number })
 const spot = vec3();
 
 export function startBeg(state: BehaviorState, ctx: BehaviorContext): void {
-  const { rng } = ctx;
+  const { rng, body } = ctx;
   begSpot(ctx, state.target);
   state.speed = 0.9;
   // How long to dance before giving up on food.
   state.hold = 10 + rng() * 10;
   state.timeout = state.hold + 20;
-  state.dartAt = DART_EVERY_MIN + rng() * (DART_EVERY_MAX - DART_EVERY_MIN);
-  state.dartSide = 0;
+  // Arriving from the left it ends up facing right of the owner, and the other way round.
+  state.side = body.position.x < state.target.x ? 1 : -1;
 }
 
 export function stepBeg(
@@ -98,7 +107,7 @@ export function stepBeg(
   drive: Drive,
   dtSec: number,
 ): void {
-  const { body, tuning, perception: p, mind, memory, rng, timeSec } = ctx;
+  const { body, tuning, perception: p, mind, memory } = ctx;
   const bl = tuning.bodyLength;
   const stageSec = state.elapsed - state.stageStart;
   begSpot(ctx, spot);
@@ -125,27 +134,26 @@ export function stepBeg(
     drive.excite = 0.4;
     if (distance < 0.5 || stageSec >= 8) nextStage(state);
   } else {
-    // Following the owner along the glass, bobbing, now and then a dart to one side.
-    const follow = smoothingFactor(BEG_FOLLOW_RATE, dtSec);
-    state.target.x += (spot.x - state.target.x) * follow;
-    state.target.y += (spot.y - state.target.y) * follow;
-    if (state.dartSide !== 0 && state.elapsed >= state.dartAt + DART_SEC) {
-      state.dartSide = 0;
-      state.dartAt = state.elapsed + DART_EVERY_MIN + rng() * (DART_EVERY_MAX - DART_EVERY_MIN);
-    } else if (state.dartSide === 0 && state.elapsed >= state.dartAt) {
-      if (rng() < 0.5) state.dartSide = (rng() < 0.5 ? -1 : 1) * DART_REACH;
-      else state.dartAt = state.elapsed + 1.5;
+    // Dancing on the spot while the owner's hand stays near; swimming after it when it moves off.
+    const dx = spot.x - state.target.x;
+    const dy = spot.y - state.target.y;
+    const off = Math.hypot(dx, dy);
+    if (off > FOLLOW_SLACK * bl) {
+      const step = Math.min(FOLLOW_SPEED * bl * dtSec, off - 0.5 * FOLLOW_SLACK * bl);
+      state.target.x += (dx / off) * step;
+      state.target.y += (dy / off) * step;
     }
-    const bob = Math.sin(TAU * BOB_HZ * (timeSec - state.stageStart)) * BOB_REACH;
-    drive.anchor.x = state.target.x + state.dartSide * bl;
-    drive.anchor.y = state.target.y + bob * bl;
+    const phase = TAU * BOB_HZ * stageSec;
+    drive.anchor.x = state.target.x + Math.sin(TAU * SWAY_HZ * stageSec) * SWAY_REACH * bl;
+    drive.anchor.y = state.target.y + Math.sin(phase) * BOB_REACH * bl;
     drive.anchor.z = state.target.z;
     drive.anchorPull = BEG_PULL;
     const source = p.sense === 'seen' ? p.pointer : p.lastKnown;
-    drive.heading.yaw = yawToward(source, body, body.yaw);
-    drive.heading.pitch = 0;
+    drive.heading.yaw = yawToward(source, body, body.yaw) + state.side * BEG_ANGLE;
+    // The nose leads: up while rising, down while sinking.
+    drive.heading.pitch = Math.cos(phase) * BOB_PITCH;
     drive.turnFirst = false;
-    drive.excite = 1;
+    drive.excite = BEG_EXCITE;
     if (stageSec >= state.hold) state.done = true;
   }
   if (state.done) memory.begCooldownSec = BEG_COOLDOWN_SEC;
@@ -200,7 +208,7 @@ export function startNest(state: BehaviorState, ctx: BehaviorContext): void {
   // Two to five minutes at the surface.
   state.hold = 120 + rng() * 180;
   state.timeout = BUILD_TRAVEL_SEC + state.hold + 30;
-  state.dartAt = 0;
+  state.nextAt = 0;
 }
 
 export function stepNest(state: BehaviorState, ctx: BehaviorContext, drive: Drive): void {
@@ -219,7 +227,7 @@ export function stepNest(state: BehaviorState, ctx: BehaviorContext, drive: Driv
     drive.moving = true;
     if (distance < 0.35 || stageSec >= BUILD_TRAVEL_SEC) {
       nextStage(state);
-      state.dartAt = state.elapsed + 1;
+      state.nextAt = state.elapsed + 1;
     }
   } else {
     drive.options.ignore = OBSTACLE_HAMMOCK;
@@ -230,9 +238,9 @@ export function stepNest(state: BehaviorState, ctx: BehaviorContext, drive: Driv
     drive.heading.yaw = yawToward(nest.centre, body, body.yaw);
     drive.heading.pitch = BUILD_PITCH;
     drive.turnFirst = false;
-    if (state.elapsed >= state.dartAt) {
+    if (state.elapsed >= state.nextAt) {
       // A gulp at the surface, then a spit of sticky bubbles into the raft.
-      state.dartAt = state.elapsed + SPIT_EVERY_MIN + rng() * (SPIT_EVERY_MAX - SPIT_EVERY_MIN);
+      state.nextAt = state.elapsed + SPIT_EVERY_MIN + rng() * (SPIT_EVERY_MAX - SPIT_EVERY_MIN);
       forwardOf(body.yaw, 0, mouth);
       events.emit(
         'bubble',

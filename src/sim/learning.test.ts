@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLINCH_SIZE } from './brain';
+import { wrapAngle } from './math';
 import { NEVER, recordFeeding } from './memory';
 import { hasNest, stepNest } from './nest';
 import type { PointerStimulus } from './perception';
@@ -114,17 +115,41 @@ describe('the begging dance', () => {
     const pointer = gentlePointer(world, 0.2, 0.1);
     let begged = false;
     const heights: number[] = [];
+    const pitches: number[] = [];
+    const turns: number[] = [];
+    let biggestKick = 0;
+    let lastVy = Number.NaN;
     run(world, 60, (t) => {
-      const { behavior, body } = world.fish;
+      const { behavior, body, prevBody } = world.fish;
       if (behavior.name === 'beg') {
         begged = true;
-        if (behavior.stage === 1) heights.push(body.position.y);
+        if (behavior.stage === 1 && behavior.elapsed - behavior.stageStart > 3) {
+          heights.push(body.position.y);
+          pitches.push(body.pitch);
+          // How far it is turned from facing the pointer straight on.
+          const p = world.fish.perception.pointer;
+          const facing = Math.atan2(-(p.z - body.position.z), p.x - body.position.x);
+          turns.push(Math.abs(wrapAngle(body.yaw - facing)));
+          // Jerks show up as sudden changes of vertical speed from one tick to the next.
+          const vy = (body.position.y - prevBody.position.y) / DT;
+          if (!Number.isNaN(lastVy)) biggestKick = Math.max(biggestKick, Math.abs(vy - lastVy));
+          lastVy = vy;
+        }
       }
       return pointer(t);
     });
     expect(begged).toBe(true);
     const bl = world.tuning.bodyLength;
-    expect((Math.max(...heights) - Math.min(...heights)) / bl).toBeGreaterThan(0.3);
+    const rise = (Math.max(...heights) - Math.min(...heights)) / bl;
+    // A gentle rocking: it rises and falls, nose leading, without jerks.
+    expect(rise).toBeGreaterThan(0.25);
+    expect(rise).toBeLessThan(0.6);
+    expect(Math.max(...pitches) - Math.min(...pitches)).toBeGreaterThan(0.2);
+    expect(biggestKick / bl).toBeLessThan(0.5);
+    // Turned partly sideways, so the owner sees its side rather than just its face.
+    const meanTurn = turns.reduce((a, b) => a + b, 0) / turns.length;
+    expect(meanTurn).toBeGreaterThan(0.4);
+    expect(meanTurn).toBeLessThan(1.1);
 
     stepWorld(world, DT, {
       ...pointer(60),
