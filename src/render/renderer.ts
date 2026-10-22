@@ -12,6 +12,7 @@ import { createGpuTimer } from './gpu-timer';
 import { createLightShafts, type LightShafts } from './light-shafts';
 import { createLighting, lightingFor } from './lighting';
 import { createNestView, type NestView } from './nest';
+import { createParticles, type Particles } from './particles';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
 import { createTank, type Tank } from './tank';
 
@@ -128,6 +129,7 @@ export function createRenderer(
   let effects: Effects | null = null;
   let nest: NestView | null = null;
   let shafts: LightShafts | null = null;
+  let particles: Particles | null = null;
   const lighting = createLighting();
   const caustics = createCaustics(0);
 
@@ -146,7 +148,9 @@ export function createRenderer(
     effects = createEffects(current);
     nest = createNestView(world.nest, world.decor, world.tuning.bodyLength);
     shafts = createLightShafts(world.bounds, -world.bounds.halfHeight);
-    scene.add(decor.group, effects.group, nest.mesh, shafts.mesh);
+    particles = createParticles(world.bounds, shafts.uniforms);
+    particles.fit(camera);
+    scene.add(decor.group, effects.group, nest.mesh, shafts.mesh, particles.points);
   }
 
   /**
@@ -167,6 +171,7 @@ export function createRenderer(
     camera.lookAt(0, centre - h * CAMERA_DIP, 0);
     camera.updateMatrixWorld();
     tank?.fitBackdrop(camera);
+    particles?.fit(camera);
   }
 
   function resize(): void {
@@ -192,6 +197,7 @@ export function createRenderer(
         tank.update(timeSec, art);
         caustics.update(timeSec, lighting, art);
         shafts?.update(timeSec, lighting, art);
+        particles?.update(timeSec, lighting, art, stats.pixelRatio);
       }
       effects?.update(world, timeSec);
       nest?.update(world.nest);
@@ -240,6 +246,7 @@ export function createRenderer(
       effects?.dispose();
       nest?.dispose();
       shafts?.dispose();
+      particles?.dispose();
       markers.dispose();
       gpuTimer.dispose();
       caustics.dispose();
