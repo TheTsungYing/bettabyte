@@ -23,6 +23,9 @@ export interface RenderStatsView {
   readonly textures: number;
   readonly pixelRatio: number;
   readonly gpu: string;
+  /** Smoothed GPU time per frame (ms); NaN before the first result. */
+  readonly gpuMs: number;
+  readonly gpuTimer: boolean;
 }
 
 export interface OverlaySources {
@@ -353,6 +356,11 @@ export function formatMind(m: MindSnapshot, current: string): string[] {
   ];
 }
 
+function formatGpuMs(r: RenderStatsView): string {
+  if (!r.gpuTimer) return 'not supported';
+  return Number.isNaN(r.gpuMs) ? '-' : `${r.gpuMs.toFixed(2)} per frame`;
+}
+
 function formatSeed(seed: SeedInfo): string {
   return `${seed.value} (${seed.source})`;
 }
@@ -378,6 +386,7 @@ export function formatPanel(s: PanelSnapshot): string {
     ...formatHabits(s.habits),
     ...formatLearning(s.learning),
     `draw   ${r.drawCalls} calls  ${r.triangles} tris  geo ${r.geometries}  tex ${r.textures}`,
+    `gpu ms ${formatGpuMs(r)}`,
     `view   ${s.viewWidth}x${s.viewHeight} dpr ${s.devicePixelRatio}  ratio ${r.pixelRatio.toFixed(2)}`,
     `gpu    ${r.gpu}`,
     `web    ${s.browser}`,

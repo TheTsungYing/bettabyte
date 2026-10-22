@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { clamp } from '../sim/math';
 import type { TankBounds, Vec3, WorldView } from '../sim/world';
+import { type ArtTuning, createArtTuning } from './art-tuning';
 import { createDebugMarkers } from './debug-markers';
 import { createDecorView, type DecorView } from './decor';
 import { createEffects, type Effects } from './effects';
 import { createFishView } from './fish/fish-view';
 import type { FishModel } from './fish/model';
+import { createGpuTimer } from './gpu-timer';
 import { createLighting, lightingFor } from './lighting';
 import { createNestView, type NestView } from './nest';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
@@ -17,6 +19,8 @@ export const MAX_DEVICE_PIXEL_RATIO = 1;
 export interface RendererOptions {
   /** Multiplier on the capped device pixel ratio (Lively `renderScale`, 0.5 to 1). */
   renderScale?: number;
+  /** Live settings of the phase 5 effects; the `?debug` art panel writes into the same object. */
+  art?: ArtTuning;
 }
 
 /** Per-frame renderer numbers for the debug overlay; one object, overwritten in place. */
@@ -28,6 +32,10 @@ export interface RenderStats {
   /** Effective pixel ratio after the DPR cap and render scale. */
   pixelRatio: number;
   gpu: string;
+  /** Smoothed GPU time per frame (ms), measured only while the debug panel shows; NaN if unknown. */
+  gpuMs: number;
+  /** False when the browser withholds GPU timer queries. */
+  gpuTimer: boolean;
 }
 
 export interface Renderer {
@@ -74,6 +82,7 @@ export function createRenderer(
   options: RendererOptions = {},
 ): Renderer {
   let renderScale = options.renderScale ?? 1;
+  const art = options.art ?? createArtTuning();
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -92,13 +101,19 @@ export function createRenderer(
     textures: 0,
     pixelRatio: 1,
     gpu: detectGpu(renderer.getContext()),
+    gpuMs: Number.NaN,
+    gpuTimer: false,
   };
+  const gpuTimer = createGpuTimer(renderer.getContext());
+  stats.gpuTimer = gpuTimer.supported;
+  let timing = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.1, 30);
 
   const fish = createFishView(fishModel, {
     maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+    art,
   });
   scene.add(fish.group);
 
@@ -175,7 +190,12 @@ export function createRenderer(
       fish.update(world, alpha, timeSec);
       tank?.placeShadow(fish.group.position, fish.group.rotation.y, world.tuning.bodyLength);
       markers.update(world, fish.group, timeSec);
+      if (timing) gpuTimer.begin();
       renderer.render(scene, camera);
+      if (timing) {
+        gpuTimer.end();
+        stats.gpuMs = gpuTimer.ms;
+      }
       const { info } = renderer;
       stats.drawCalls = info.render.calls;
       stats.triangles = info.render.triangles;
@@ -189,6 +209,8 @@ export function createRenderer(
     },
     setDebugVisible(visible) {
       markers.group.visible = visible;
+      // Timer queries are cheap, but only the panel reads them.
+      timing = visible;
     },
     pointerToGlass(x, y, bounds, out) {
       ensureTank(bounds);
@@ -210,6 +232,7 @@ export function createRenderer(
       effects?.dispose();
       nest?.dispose();
       markers.dispose();
+      gpuTimer.dispose();
       renderer.dispose();
     },
   };

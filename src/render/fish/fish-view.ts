@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep, TAU } from '../../sim/math';
 import type { WorldView } from '../../sim/world';
+import type { ArtTuning } from '../art-tuning';
 import { hermite } from '../interpolate';
 import { applyFishDeform, createFishUniforms, type FishDeformParams } from './deform';
 import { FISH_PIVOT, type FishModel } from './model';
@@ -35,6 +36,8 @@ export interface FishView {
 export interface FishViewOptions {
   /** The renderer's texture anisotropy limit. */
   maxAnisotropy?: number;
+  /** Live look settings; `fins` drives the long fins' secondary motion. */
+  art?: ArtTuning;
 }
 
 export function createFishView(model: FishModel, options: FishViewOptions = {}): FishView {

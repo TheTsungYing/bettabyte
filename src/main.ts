@@ -1,4 +1,5 @@
 import fishModelUrl from '../assets/fish/betta.glb?url';
+import { createArtControls } from './debug/art-controls';
 import { createDebugControls } from './debug/controls';
 import { createEventLog, describeValue } from './debug/event-log';
 import { createDebugOverlay, isDebugRequested } from './debug/overlay';
@@ -12,6 +13,7 @@ import { createLoop, pauseWhenHidden } from './platform/loop';
 import { createMemoryStore, loadMemory, memoryKey } from './platform/memory-store';
 import { resolveSeed } from './platform/seed';
 import { createSafeStorage } from './platform/storage';
+import { createArtTuning } from './render/art-tuning';
 import { type FishModel, loadFishModel } from './render/fish/model';
 import { createRenderer } from './render/renderer';
 import { isAsleep } from './sim/habits';
@@ -66,7 +68,8 @@ function main(fishModel: FishModel): void {
   const memory = createMemoryStore(world, storage, loadMemory(world, storage, memoryAt), memoryAt);
   memory.start(window);
   const activity = trackActivity(window);
-  const renderer = createRenderer(canvas, fishModel, { renderScale: settings.renderScale });
+  const art = createArtTuning();
+  const renderer = createRenderer(canvas, fishModel, { renderScale: settings.renderScale, art });
   const pointer = trackPointer(window);
   const clicks = trackClicks(window);
   const glassPoint = vec3();
@@ -163,10 +166,12 @@ function main(fishModel: FishModel): void {
         document.body,
       )
     : null;
+  const artControls = debugFromUrl ? createArtControls(art, document.body) : null;
   const syncDebug = () => {
     const visible = debugFromUrl || settings.showDebug;
     overlay.setVisible(visible);
     controls?.setVisible(visible);
+    artControls?.setVisible(visible);
     renderer.setDebugVisible(visible);
   };
   syncDebug();
@@ -211,6 +216,8 @@ function main(fishModel: FishModel): void {
     Object.assign(window, {
       bettabyteDebug: {
         world,
+        /** The live look settings the art panel writes into. */
+        art,
         run(seconds: number) {
           // Fast-forward so the clock moves with the steps, as the speed slider does.
           const speed = clock.speed;
@@ -224,6 +231,7 @@ function main(fishModel: FishModel): void {
         clean(on = true) {
           overlay.setVisible(!on);
           controls?.setVisible(!on);
+          artControls?.setVisible(!on);
           renderer.setDebugVisible(!on);
         },
       },

@@ -80,6 +80,8 @@ const snapshot = (overrides: Partial<PanelSnapshot> = {}): PanelSnapshot => ({
     textures: 0,
     pixelRatio: 1,
     gpu: 'Test GPU',
+    gpuMs: 1.234,
+    gpuTimer: true,
   },
   viewWidth: 1920,
   viewHeight: 1080,
@@ -117,6 +119,7 @@ describe('formatPanel', () => {
       'nest   0.40 (56 bubbles)',
       'store  fresh start (no save found)  not saved yet',
       'draw   2 calls  12 tris  geo 2  tex 0',
+      'gpu ms 1.23 per frame',
       'view   1920x1080 dpr 1.25  ratio 1.00',
       'gpu    Test GPU',
       'web    Edg/141.0.0.0',
@@ -137,6 +140,13 @@ describe('formatPanel', () => {
       }),
     );
     expect(text).toContain('fps    0.0  interval -');
+    expect(
+      formatPanel(
+        snapshot({
+          render: { ...snapshot().render, gpuMs: Number.NaN, gpuTimer: false },
+        }),
+      ),
+    ).toContain('gpu ms not supported');
     expect(text).toContain('loop paused (lively)');
     expect(text).toContain('heap   n/a');
     expect(text).toContain('seed   9 (url)');
