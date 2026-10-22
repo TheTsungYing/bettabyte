@@ -886,9 +886,12 @@ def fresh_scene():
     scene = bpy.data.scenes.get(SCENE)
     if scene is None and bpy.app.background:
         # Headless there is no window to switch scenes with, and operators such as the exporter
-        # run on the context's scene: build in that one.
+        # run on the context's scene: build in that one, cleared of the startup file's cube,
+        # camera and light (it is never saved), or the cube hides the fish in review renders.
         scene = bpy.context.scene
         scene.name = SCENE
+        for obj in list(scene.objects):
+            bpy.data.objects.remove(obj)
     scene = scene or bpy.data.scenes.new(SCENE)
     for obj in list(scene_collection().objects):
         mesh = obj.data if obj.type == "MESH" else None

@@ -21,6 +21,8 @@
 blender --background --factory-startup --python scripts/blender/build_betta.py -- --out assets/fish/betta.glb
 ```
 
+改外觀時，先照 [審查流程](../scripts/blender/REVIEW.md) 算圖、評分、修正，再匯出。
+
 ## 座標與尺寸
 
 程式依頂點的 X 座標決定它在身體上的位置，所以座標系一定要對：
