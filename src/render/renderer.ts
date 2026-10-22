@@ -9,6 +9,7 @@ import { createEffects, type Effects } from './effects';
 import { createFishView } from './fish/fish-view';
 import type { FishModel } from './fish/model';
 import { createGpuTimer } from './gpu-timer';
+import { createLightShafts, type LightShafts } from './light-shafts';
 import { createLighting, lightingFor } from './lighting';
 import { createNestView, type NestView } from './nest';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
@@ -126,6 +127,7 @@ export function createRenderer(
   let decor: DecorView | null = null;
   let effects: Effects | null = null;
   let nest: NestView | null = null;
+  let shafts: LightShafts | null = null;
   const lighting = createLighting();
   const caustics = createCaustics(0);
 
@@ -143,7 +145,8 @@ export function createRenderer(
     decor = createDecorView(world.decor, world.bounds);
     effects = createEffects(current);
     nest = createNestView(world.nest, world.decor, world.tuning.bodyLength);
-    scene.add(decor.group, effects.group, nest.mesh);
+    shafts = createLightShafts(world.bounds, -world.bounds.halfHeight);
+    scene.add(decor.group, effects.group, nest.mesh, shafts.mesh);
   }
 
   /**
@@ -188,6 +191,7 @@ export function createRenderer(
         tank.setLighting(lighting);
         tank.update(timeSec, art);
         caustics.update(timeSec, lighting, art);
+        shafts?.update(timeSec, lighting, art);
       }
       effects?.update(world, timeSec);
       nest?.update(world.nest);
@@ -235,6 +239,7 @@ export function createRenderer(
       decor?.dispose();
       effects?.dispose();
       nest?.dispose();
+      shafts?.dispose();
       markers.dispose();
       gpuTimer.dispose();
       caustics.dispose();
