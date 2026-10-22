@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp } from '../sim/math';
 import type { TankBounds, Vec3, WorldView } from '../sim/world';
 import { type ArtTuning, createArtTuning } from './art-tuning';
+import { createCaustics } from './caustics';
 import { createDebugMarkers } from './debug-markers';
 import { createDecorView, type DecorView } from './decor';
 import { createEffects, type Effects } from './effects';
@@ -126,11 +127,13 @@ export function createRenderer(
   let effects: Effects | null = null;
   let nest: NestView | null = null;
   const lighting = createLighting();
+  const caustics = createCaustics(0);
 
   function ensureTank(bounds: TankBounds): void {
     if (tankBounds === bounds) return;
     tank?.dispose();
-    tank = createTank(renderer, scene, bounds);
+    caustics.uniforms.uCausticSurfaceY.value = bounds.halfHeight;
+    tank = createTank(renderer, scene, bounds, caustics);
     tankBounds = bounds;
     fitCamera();
   }
@@ -183,7 +186,8 @@ export function createRenderer(
         ensureScenery(world, tank);
         lightingFor(world.daylight.level, world.daylight.warmth, lighting);
         tank.setLighting(lighting);
-        tank.updateSurface(timeSec);
+        tank.update(timeSec, art);
+        caustics.update(timeSec, lighting, art);
       }
       effects?.update(world, timeSec);
       nest?.update(world.nest);
@@ -233,6 +237,7 @@ export function createRenderer(
       nest?.dispose();
       markers.dispose();
       gpuTimer.dispose();
+      caustics.dispose();
       renderer.dispose();
     },
   };

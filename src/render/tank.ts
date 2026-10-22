@@ -3,7 +3,10 @@ import * as THREE from 'three';
 import { clamp, smoothstep } from '../sim/math';
 import { createRng } from '../sim/rng';
 import type { TankBounds } from '../sim/world';
-import type { Lighting, Rgb } from './lighting';
+import type { ArtTuning } from './art-tuning';
+import type { Caustics } from './caustics';
+import { type Lighting, type Rgb, TOP_LIGHT } from './lighting';
+import { grainPattern, toBytes } from './patterns';
 import { replaceOnce } from './shader';
 
 /** sRGB hex colours of the water; fogged objects fade to exactly `water` on screen. */
@@ -33,6 +36,12 @@ const SAND_RISE = 0.08;
 const SAND_FADE_FROM = -0.7;
 /** Fog starts at the tank's centre and is complete this far behind it. */
 const FOG_DEPTH = 5.5;
+/** Sand grains: pattern size, and pattern tiles per sim unit at two scales (fine, coarse). */
+const GRAIN_SIZE = 256;
+const GRAIN_FINE = 1.6;
+const GRAIN_COARSE = 0.45;
+/** How far a grain lightens or darkens the sand at full strength. */
+const GRAIN_CONTRAST = 1.1;
 
 export interface Tank {
   /** Re-aims the backdrop after the camera moves. */
@@ -43,8 +52,8 @@ export interface Tank {
   setLighting(lighting: Readonly<Lighting>): void;
   /** Starts a ring on the water surface at (x, z); `timeSec` is the render clock. */
   addRipple(x: number, z: number, timeSec: number, strength: number): void;
-  /** Animates the surface (shimmer and ripples). */
-  updateSurface(timeSec: number): void;
+  /** Animates the surface (shimmer and ripples) and applies the live art settings. */
+  update(timeSec: number, art: Readonly<ArtTuning>): void;
   /** Height of the sand at (x, z): where pellets come to rest. */
   floorAt(x: number, z: number): number;
   dispose(): void;
@@ -127,28 +136,72 @@ function sandRise(z: number): number {
   return SAND_RISE * clamp(-z / -SAND_BACK, 0, 1);
 }
 
-/** Lambert sand whose fog also thickens toward the back edge, so the edge melts into the water. */
-function createSandMaterial(): THREE.MeshLambertMaterial {
+function createGrainTexture(): THREE.DataTexture {
+  const texture = new THREE.DataTexture(
+    toBytes(grainPattern(GRAIN_SIZE, SAND_SEED)),
+    GRAIN_SIZE,
+    GRAIN_SIZE,
+    THREE.RedFormat,
+    THREE.UnsignedByteType,
+  );
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  // Seen at a slant: anisotropy keeps the near grains crisp without the far ones shimmering.
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+interface SandUniforms {
+  uGrainMap: { value: THREE.Texture };
+  uGrain: { value: number };
+}
+
+/**
+ * Lambert sand with fine grains and caustics, whose fog also thickens toward the back edge, so
+ * the edge melts into the water.
+ */
+function createSandMaterial(caustics: Caustics, sand: SandUniforms): THREE.MeshLambertMaterial {
   // The top light is tuned for the fish; the sand only needs a share of it.
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, color: 0x9a9a9a });
   material.onBeforeCompile = (shader) => {
-    const declare = '#include <common>\nvarying float vSandZ;';
+    Object.assign(shader.uniforms, sand);
+    const declare = '#include <common>\nvarying vec3 vSandWorld;';
     shader.vertexShader = replaceOnce(shader.vertexShader, '#include <common>', declare);
     shader.vertexShader = replaceOnce(
       shader.vertexShader,
       '#include <begin_vertex>',
-      '#include <begin_vertex>\nvSandZ = ( modelMatrix * vec4( transformed, 1.0 ) ).z;',
+      '#include <begin_vertex>\nvSandWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;',
     );
-    shader.fragmentShader = replaceOnce(shader.fragmentShader, '#include <common>', declare);
+    shader.fragmentShader = replaceOnce(
+      shader.fragmentShader,
+      '#include <common>',
+      `${declare}\nuniform sampler2D uGrainMap;\nuniform float uGrain;`,
+    );
+    shader.fragmentShader = replaceOnce(
+      shader.fragmentShader,
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      {
+        // Fine grains over a coarser mottle; both average out to the sand's own colour.
+        float fine = texture2D( uGrainMap, vSandWorld.xz * ${GRAIN_FINE.toFixed(3)} ).r;
+        float coarse = texture2D( uGrainMap, vSandWorld.xz * ${GRAIN_COARSE.toFixed(3)} + 0.37 ).r;
+        float grain = 0.7 * ( fine - 0.5 ) + 0.3 * ( coarse - 0.5 );
+        diffuseColor.rgb *= 1.0 + uGrain * ${GRAIN_CONTRAST.toFixed(3)} * grain;
+      }`,
+    );
     shader.fragmentShader = replaceOnce(
       shader.fragmentShader,
       '#include <fog_fragment>',
       `#ifdef USE_FOG
         float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );
-        fogFactor = max( fogFactor, smoothstep( ${SAND_FADE_FROM.toFixed(3)}, ${SAND_BACK.toFixed(3)}, vSandZ ) );
+        fogFactor = max( fogFactor, smoothstep( ${SAND_FADE_FROM.toFixed(3)}, ${SAND_BACK.toFixed(3)}, vSandWorld.z ) );
         gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );
       #endif`,
     );
+    caustics.inject(shader);
   };
   material.customProgramCacheKey = () => 'bettabyte-sand';
   return material;
@@ -216,7 +269,12 @@ function createSurface(bounds: TankBounds): THREE.Mesh<THREE.PlaneGeometry, THRE
   return mesh;
 }
 
-function createSand(noise: NoiseFunction2D, baseY: number): THREE.Mesh {
+function createSand(
+  noise: NoiseFunction2D,
+  baseY: number,
+  caustics: Caustics,
+  sand: SandUniforms,
+): THREE.Mesh {
   const depth = SAND_FRONT - SAND_BACK;
   const geometry = new THREE.PlaneGeometry(SAND_WIDTH, depth, 100, 44);
   geometry.rotateX(-Math.PI / 2);
@@ -237,7 +295,7 @@ function createSand(noise: NoiseFunction2D, baseY: number): THREE.Mesh {
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
-  return new THREE.Mesh(geometry, createSandMaterial());
+  return new THREE.Mesh(geometry, createSandMaterial(caustics, sand));
 }
 
 function createShadow(): THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial> {
@@ -302,10 +360,12 @@ function createEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarg
   return target;
 }
 
+/** `caustics` is shared with the renderer, which animates it; the tank only draws with it. */
 export function createTank(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
   bounds: TankBounds,
+  caustics: Caustics,
 ): Tank {
   const noise = createNoise2D(createRng(SAND_SEED));
   const baseY = -bounds.halfHeight - SAND_DROP;
@@ -318,7 +378,7 @@ export function createTank(
   const hemi = new THREE.HemisphereLight(0xcfefff, 0x3a3020, 0.9);
   scene.add(hemi);
   const top = new THREE.DirectionalLight(0xfff4e6, 2.4);
-  top.position.set(0.8, 6, 2.5);
+  top.position.set(TOP_LIGHT.x, TOP_LIGHT.y, TOP_LIGHT.z);
   scene.add(top);
   // Cool light from behind so the thin fins glow at the edges.
   const rim = new THREE.DirectionalLight(0x7fd0ff, 0.7);
@@ -326,7 +386,11 @@ export function createTank(
   scene.add(rim);
 
   const backdrop = createBackdrop();
-  const sand = createSand(noise, baseY);
+  const sandUniforms: SandUniforms = {
+    uGrainMap: { value: createGrainTexture() },
+    uGrain: { value: 1 },
+  };
+  const sand = createSand(noise, baseY, caustics, sandUniforms);
   const shadow = createShadow();
   const surface = createSurface(bounds);
   scene.add(backdrop, sand, shadow, surface);
@@ -390,7 +454,8 @@ export function createTank(
       rippleStart[nextRipple] = timeSec;
       nextRipple = (nextRipple + 1) % RIPPLES;
     },
-    updateSurface(timeSec) {
+    update(timeSec, art) {
+      sandUniforms.uGrain.value = art.sand.grain;
       const u = surface.material.uniforms;
       u.uTime.value = timeSec;
       const ripples = u.uRipples.value as THREE.Vector4[];
@@ -408,6 +473,7 @@ export function createTank(
         (mesh.material as THREE.Material).dispose();
       }
       environment.dispose();
+      sandUniforms.uGrainMap.value.dispose();
     },
   };
 }

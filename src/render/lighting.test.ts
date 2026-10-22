@@ -21,12 +21,40 @@ describe('lightingFor', () => {
   it('keeps every colour component in range', () => {
     for (const level of [0, 0.3, 1]) {
       const l = lightingFor(level, 1, createLighting());
-      for (const c of [l.top, l.water, l.waterTop, l.air, l.surface, l.hemiSky]) {
+      for (const c of [
+        l.top,
+        l.water,
+        l.waterTop,
+        l.air,
+        l.surface,
+        l.hemiSky,
+        l.causticColor,
+        l.shaftColor,
+      ]) {
         for (const v of [c.r, c.g, c.b]) {
           expect(v).toBeGreaterThanOrEqual(0);
           expect(v).toBeLessThanOrEqual(1);
         }
       }
     }
+  });
+
+  it('has no beams at night, only faint blue caustics and dimmer specks', () => {
+    const day = lightingFor(1, 0, createLighting());
+    const night = lightingFor(0, 0, createLighting());
+    expect(night.shaft).toBe(0);
+    expect(night.caustic).toBeGreaterThan(0);
+    expect(night.caustic).toBeLessThan(day.caustic * 0.3);
+    expect(night.causticColor.b).toBeGreaterThan(night.causticColor.r);
+    expect(night.particles).toBeLessThan(day.particles);
+  });
+
+  it('turns the beams and caustics golden at dawn and dusk', () => {
+    const day = lightingFor(1, 0, createLighting());
+    const dusk = lightingFor(0.5, 1, createLighting());
+    expect(dusk.shaft).toBeGreaterThan(0);
+    const redness = (c: { r: number; b: number }) => c.r - c.b;
+    expect(redness(dusk.shaftColor)).toBeGreaterThan(redness(day.shaftColor) + 0.2);
+    expect(redness(dusk.causticColor)).toBeGreaterThan(redness(day.causticColor) + 0.15);
   });
 });

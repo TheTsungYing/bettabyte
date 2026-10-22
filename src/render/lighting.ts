@@ -1,5 +1,8 @@
 import { clamp, lerp } from '../sim/math';
 
+/** Where the key light over the tank sits; caustics and light shafts follow its direction. */
+export const TOP_LIGHT = { x: 0.8, y: 6, z: 2.5 } as const;
+
 /** An sRGB colour as 0-1 components (what ends up on screen). */
 export interface Rgb {
   r: number;
@@ -32,6 +35,14 @@ export interface Lighting {
   surface: Rgb;
   /** Multiplier on the fish's shadow. */
   shadow: number;
+  /** Caustics on the sand, plants and fish: strength (1 = full day) and colour. */
+  caustic: number;
+  causticColor: Rgb;
+  /** Light shafts from the surface; none at night. */
+  shaft: number;
+  shaftColor: Rgb;
+  /** How brightly the drifting specks catch the light. */
+  particles: number;
 }
 
 function rgb(hex: number): Rgb {
@@ -55,6 +66,11 @@ export function createLighting(): Lighting {
     air: rgb(0),
     surface: rgb(0),
     shadow: 0,
+    caustic: 0,
+    causticColor: rgb(0),
+    shaft: 0,
+    shaftColor: rgb(0),
+    particles: 0,
   };
 }
 
@@ -75,6 +91,11 @@ const DAY = {
   air: rgb(0x13222a),
   surface: rgb(0x5f9aa3),
   shadow: 1,
+  caustic: 1,
+  causticColor: rgb(0xfff1d8),
+  shaft: 1,
+  shaftColor: rgb(0xf4fbf6),
+  particles: 1,
 };
 
 const NIGHT = {
@@ -93,6 +114,12 @@ const NIGHT = {
   air: rgb(0x05080e),
   surface: rgb(0x23405e),
   shadow: 0.35,
+  // Moonlight still ripples faintly on the floor; it is too weak to show beams.
+  caustic: 0.2,
+  causticColor: rgb(0x9db8ff),
+  shaft: 0,
+  shaftColor: rgb(0x9db8ff),
+  particles: 0.4,
 };
 
 /** Halfway through lights-on or lights-off the light warms, like a sunrise or sunset. */
@@ -100,6 +127,9 @@ const WARM_TOP = rgb(0xffb878);
 const WARM_WATER = rgb(0x3d3a2c);
 const WARM_TOP_MIX = 0.6;
 const WARM_WATER_MIX = 0.3;
+/** Caustics and shafts turn golden at dawn and dusk. */
+const WARM_LIGHT = rgb(0xffc480);
+const WARM_LIGHT_MIX = 0.75;
 
 function mix(out: Rgb, a: Rgb, b: Rgb, t: number): Rgb {
   out.r = lerp(a.r, b.r, t);
@@ -131,6 +161,14 @@ export function lightingFor(level: number, warmth: number, out: Lighting): Light
   mix(out.surface, NIGHT.surface, DAY.surface, t);
   mix(out.surface, out.surface, WARM_TOP, w * WARM_WATER_MIX);
   out.shadow = lerp(NIGHT.shadow, DAY.shadow, t);
+  out.caustic = lerp(NIGHT.caustic, DAY.caustic, t);
+  mix(out.causticColor, NIGHT.causticColor, DAY.causticColor, t);
+  mix(out.causticColor, out.causticColor, WARM_LIGHT, w * WARM_LIGHT_MIX);
+  // Beams need strong light: they fade out well before the room is dark.
+  out.shaft = lerp(NIGHT.shaft, DAY.shaft, t * t);
+  mix(out.shaftColor, NIGHT.shaftColor, DAY.shaftColor, t);
+  mix(out.shaftColor, out.shaftColor, WARM_LIGHT, w * WARM_LIGHT_MIX);
+  out.particles = lerp(NIGHT.particles, DAY.particles, t);
   return out;
 }
 
