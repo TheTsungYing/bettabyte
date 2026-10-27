@@ -38,3 +38,22 @@
 - **原因**：`GLTFLoader` 用 `PropertyBinding.sanitizeNodeName` 處理名稱，會刪掉 `.`、`:`、`/`、`[`、`]`，`fin.caudal` 變成 `fincaudal`。原本的名稱放在節點的 `userData.name`。有多個 primitive 的節點（例如帶第二個材質的 `body`）會載成 `Group`，底下的 `Mesh` 自己沒有 `userData.name`，要往上找。
 - **正確做法**：一律讀 `userData.name`，沿著父節點往上找（`model.ts` 的 `partName`）。
 - **驗證**：讀 three 0.186.1 的 `GLTFLoader.js`（`createUniqueName`、`loadNode` 設定 `userData.name` 的地方）；`model.test.ts` 用同樣形狀的場景測試。
+
+## 頂點 shader 的 uniform 陣列吃掉 uniform 預算
+
+- **症狀**：在開發機上正常的魚，換到內顯的機器可能 shader 編譯失敗、整條魚不見。開發機的 `MAX_VERTEX_UNIFORM_VECTORS` 是 4096，內顯常見只有 256。
+- **原因**：注入的 `uniform vec4 uFinRays[ FISH_RAY_NODES ]`（控制鰭條數 × 3）、`uSpine`、`uSpineFin`（各 13 個）都算進頂點 uniform 向量。three 的 `MeshPhysicalMaterial` 自己還有矩陣和多張貼圖的 uv 轉換，大約 40 個向量。
+- **正確做法**：控制鰭條數由 `model.ts` 的 `FIN_RAYS` 決定，目前 21 條、63 個向量，全部加起來約 140 個向量。加鰭條、加節點或加新的 uniform 陣列之前，先算總數，留在 256 以內。陣列長度用 `#define` 從實際的鰭條數產生，不要寫死。
+- **驗證**：three 0.186.1，瀏覽器窗格的 `renderer.capabilities.maxVertexUniforms` 回報 4096，2026-10-27。內顯的實際上限還沒在目標機器上量過。
+
+## 只看 CPU 端的物理節點，會看不到畫面上真正的動作
+
+- **症狀**：鰭尖軌跡圖看起來靜止或很平滑，畫面上的鰭緣卻在動、在抖；或者反過來，30 fps 的軌跡圖出現鋸齒，看起來像抖動。
+- **原因**：
+  - 畫面上的頂點位置是在頂點 shader 裡組出來的：收合、鰭面起伏與擺動、物理節點的偏移、脊椎彎曲（包括鰭用的延遲脊椎）。CPU 上的物理節點只是其中一項。
+  - 尾巴在爆發時以 5 Hz 拍動，用 30 fps 取樣每個週期只有 6 點，平滑的正弦會被畫成鋸齒和三角形尖峰。
+- **正確做法**：
+  - 追蹤鰭緣時，在 CPU 上照抄同一段 deform 計算，代入同一份 uniforms，算出幾個代表頂點的實際位置。
+  - 取樣率至少是影片的四倍（30 fps 影片用 120 Hz 軌跡）。
+  - 要看「鰭自己的動作」，就在同一刻、同一條脊椎下，比較有和沒有物理偏移與起伏的差，不要拿另一次「關」的執行來相減。
+- **驗證**：鰭動態第 3 到第 7 版的審查，2026-10。v5 的爆發段改用 120 Hz 追蹤後，「關」和「開」都是圓滑的 5 Hz 正弦。
