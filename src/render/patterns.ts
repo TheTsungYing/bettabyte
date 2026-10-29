@@ -7,10 +7,19 @@ import { createRng } from '../sim/rng';
 
 const wrap = (i: number, n: number) => ((i % n) + n) % n;
 
+/** Caustic warp: cycles per cell along x and y, and amplitude in cells. */
+const WARP_WAVES: readonly (readonly [number, number, number])[] = [
+  [0.75, 0.25, 0.16],
+  [0.5, 1.0, 0.12],
+  [1.5, 0.75, 0.06],
+];
+
 /**
  * The light network a rippling surface casts on the floor: bright lines along the borders of
  * irregular cells (Worley F2 - F1), dim inside, each border segment a little brighter or dimmer
- * than its neighbours. The shader warps it over time so the lines writhe.
+ * than its neighbours. The cells are looked up through a smooth warp, so the borders bend like
+ * light focused by waves instead of running straight like cracks in dried mud. The shader warps
+ * it again over time so the lines writhe.
  */
 export function causticPattern(size: number, cells: number, seed: number): Float32Array {
   const rng = createRng(seed);
@@ -19,6 +28,14 @@ export function causticPattern(size: number, cells: number, seed: number): Float
     points[i * 2] = 0.15 + 0.7 * rng();
     points[i * 2 + 1] = 0.15 + 0.7 * rng();
   }
+  // Waves of about one cell, each a whole number of cycles across the tile so the warp tiles too.
+  const waves = WARP_WAVES.map(([fx, fy, amp]) => ({
+    kx: (2 * Math.PI * Math.max(1, Math.round(cells * fx))) / cells,
+    ky: (2 * Math.PI * Math.round(cells * fy)) / cells,
+    amp,
+    px: rng() * 2 * Math.PI,
+    py: rng() * 2 * Math.PI,
+  }));
   // Brightness of the border between two cells: the same from either side.
   const edgeGain = (a: number, b: number) => {
     const lo = Math.min(a, b);
@@ -30,8 +47,17 @@ export function causticPattern(size: number, cells: number, seed: number): Float
   const perCell = size / cells;
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const cx = (x + 0.5) / perCell;
-      const cy = (y + 0.5) / perCell;
+      let cx = (x + 0.5) / perCell;
+      let cy = (y + 0.5) / perCell;
+      let wx = 0;
+      let wy = 0;
+      for (const w of waves) {
+        wx += w.amp * Math.sin(w.kx * cx + w.ky * cy + w.px);
+        // The y warp runs across the x one, so the bends are not all parallel.
+        wy += w.amp * Math.sin(w.ky * cx + w.kx * cy + w.py);
+      }
+      cx += wx;
+      cy += wy;
       const ix = Math.floor(cx);
       const iy = Math.floor(cy);
       let f1 = Number.POSITIVE_INFINITY;
@@ -56,7 +82,10 @@ export function causticPattern(size: number, cells: number, seed: number): Float
         }
       }
       const edge = f2 - f1;
-      const line = Math.exp(-((edge / 0.1) ** 2)) * edgeGain(k1, k2);
+      // A thin bright core inside a softer halo, as focused light looks.
+      const profile =
+        0.7 * Math.exp(-((edge / 0.075) ** 2)) + 0.3 * Math.exp(-((edge / 0.18) ** 2));
+      const line = profile * edgeGain(k1, k2);
       // A faint glow fills the cells, brightest near their borders.
       out[y * size + x] = Math.min(1, 0.85 * line + 0.15 * (1 - Math.min(edge / 0.6, 1)));
     }
