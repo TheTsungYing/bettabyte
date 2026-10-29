@@ -136,6 +136,13 @@ function sandRise(z: number): number {
   return SAND_RISE * clamp(-z / -SAND_BACK, 0, 1);
 }
 
+/** Height of the sand at (x, z) in a tank of `bounds`: where pellets and the plant's rhizome rest. */
+export function createFloor(bounds: TankBounds): (x: number, z: number) => number {
+  const noise = createNoise2D(createRng(SAND_SEED));
+  const baseY = -bounds.halfHeight - SAND_DROP;
+  return (x, z) => baseY + sandRise(z) + sandHeight(noise, x, z);
+}
+
 function createGrainTexture(): THREE.DataTexture {
   const texture = new THREE.DataTexture(
     toBytes(grainPattern(GRAIN_SIZE, SAND_SEED)),
@@ -369,6 +376,7 @@ export function createTank(
 ): Tank {
   const noise = createNoise2D(createRng(SAND_SEED));
   const baseY = -bounds.halfHeight - SAND_DROP;
+  const floor = createFloor(bounds);
 
   const fog = new THREE.Fog(WATER, 3, 3 + FOG_DEPTH);
   scene.fog = fog;
@@ -465,7 +473,7 @@ export function createTank(
       }
     },
     floorAt(x, z) {
-      return baseY + sandRise(z) + sandHeight(noise, x, z);
+      return floor(x, z);
     },
     dispose() {
       for (const mesh of [backdrop, sand, shadow, surface]) {

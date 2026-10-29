@@ -1,5 +1,5 @@
 import type { BehaviorName } from './behaviors';
-import { OBSTACLE_PLANT } from './decor';
+import { gapToGroup, OBSTACLE_PLANT } from './decor';
 import { NEST_GONE } from './nest';
 import type { PointerStimulus } from './perception';
 import { scriptedPointer } from './testing';
@@ -28,7 +28,7 @@ export interface DayReport {
   waitingShare: number;
   /** Nest size at 20:00. */
   nestAt8pm: number;
-  /** Share of waking time spent within 3 BL of the plant. */
+  /** Share of waking time spent near the plant or its driftwood. */
   nearPlantShare: number;
 }
 
@@ -78,7 +78,6 @@ export function liveWeek(seed: number, style: OwnerStyle, days = 7): DayReport[]
   const world = createWorld(seed, { clockSec: MIDNIGHT + ON_HOUR * HOUR });
   const pointer = scriptedPointer(world.bounds);
   const anchor = vec3();
-  const plant = world.decor.obstacles[OBSTACLE_PLANT]?.center ?? vec3();
   const bl = world.tuning.bodyLength;
   const reports: DayReport[] = [];
   let visitStart = -1;
@@ -162,8 +161,8 @@ export function liveWeek(seed: number, style: OwnerStyle, days = 7): DayReport[]
       if (Math.abs(minute - 20 * 60) < DT / 120) d.report.nestAt8pm = world.nest.size;
       if (name !== 'sleep') {
         d.awakeTicks++;
-        const p = fish.body.position;
-        const near = Math.hypot(p.x - plant.x, p.y - plant.y, p.z - plant.z) < 3 * bl;
+        // Near the plant or its driftwood (about 3 BL from the old plant's centre).
+        const near = gapToGroup(world.decor, OBSTACLE_PLANT, fish.body.position) < 2.3 * bl;
         if (near) d.nearPlantTicks++;
       }
     }

@@ -13,7 +13,7 @@ import {
   type ScoredBehavior,
   yawToward,
 } from './behavior-kit';
-import { nearObstacle, OBSTACLE_PLANT } from './decor';
+import { gapToGroup, nearObstacle, OBSTACLE_PLANT } from './decor';
 import {
   loungeUrge,
   startEat,
@@ -222,9 +222,9 @@ function exploreAppeal(ctx: BehaviorContext, point: Readonly<Vec3>): number {
   const novelty = noveltyOf(m, cell);
   const good = Math.min((m.place[cell] ?? 0) / 2, 1);
   const front = (point.z / bounds.halfDepth + 1) / 2;
-  const plant = decor.obstacles[OBSTACLE_PLANT];
-  const cover = plant
-    ? 1 - smoothstep(1, 4, distanceVec3(point, plant.center) / tuning.bodyLength)
+  // The plant and the driftwood it grows on are one shelter.
+  const cover = decor.obstacles[OBSTACLE_PLANT]
+    ? 1 - smoothstep(0.3, 3.3, gapToGroup(decor, OBSTACLE_PLANT, point) / tuning.bodyLength)
     : 0;
   return (
     rng() +

@@ -5,6 +5,7 @@ import { type ArtTuning, createArtTuning } from './art-tuning';
 import { createCaustics } from './caustics';
 import { createDebugMarkers } from './debug-markers';
 import { createDecorView, type DecorView } from './decor';
+import type { DecorModel } from './decor-model';
 import { createEffects, type Effects } from './effects';
 import { createFishView } from './fish/fish-view';
 import type { FishModel } from './fish/model';
@@ -78,10 +79,28 @@ const AIR_BAND = 0.07;
 const CAMERA_RISE = 0.04;
 const CAMERA_DIP = 0.04;
 
-/** `fishModel` becomes the renderer's: it is disposed with it. */
+/**
+ * Frames the tank with a strip of air above the water at the top of the screen (where a click
+ * feeds). Wide screens show more sand rather than more air. `camera.aspect` must be current.
+ */
+export function frameTank(camera: THREE.PerspectiveCamera, bounds: TankBounds): void {
+  const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+  const h = bounds.halfHeight;
+  // Height needed at the front glass: margin below the sand line, the air band above water.
+  const needed = (h + h * FRAME_MARGIN) / (2 * (1 - AIR_BAND));
+  const halfExtent = Math.max(needed, (bounds.halfWidth * FRAME_MARGIN) / camera.aspect);
+  const centre = h - halfExtent * (1 - 2 * AIR_BAND);
+  const distance = halfExtent / Math.tan(halfFov) + bounds.halfDepth;
+  camera.position.set(0, centre + h * CAMERA_RISE, distance);
+  camera.lookAt(0, centre - h * CAMERA_DIP, 0);
+  camera.updateMatrixWorld();
+}
+
+/** `fishModel` and `decorModel` become the renderer's: they are disposed with it. */
 export function createRenderer(
   canvas: HTMLCanvasElement,
   fishModel: FishModel,
+  decorModel: DecorModel,
   options: RendererOptions = {},
 ): Renderer {
   let renderScale = options.renderScale ?? 1;
@@ -144,7 +163,12 @@ export function createRenderer(
 
   function ensureScenery(world: WorldView, current: Tank): void {
     if (decor) return;
-    decor = createDecorView(world.decor, world.bounds);
+    decor = createDecorView(world.decor, world.bounds, decorModel, {
+      bodyLength: world.tuning.bodyLength,
+      floorAt: current.floorAt,
+      art,
+      maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+    });
     effects = createEffects(current);
     nest = createNestView(world.nest, world.decor, world.tuning.bodyLength);
     shafts = createLightShafts(world.bounds, -world.bounds.halfHeight);
@@ -153,23 +177,9 @@ export function createRenderer(
     scene.add(decor.group, effects.group, nest.mesh, shafts.mesh, particles.points);
   }
 
-  /**
-   * Frames the tank with a strip of air above the water at the top of the screen (where a
-   * click feeds). Wide screens show more sand rather than more air.
-   */
   function fitCamera(): void {
-    const bounds = tankBounds;
-    if (!bounds) return;
-    const halfFov = THREE.MathUtils.degToRad(CAMERA_FOV_DEG / 2);
-    const h = bounds.halfHeight;
-    // Height needed at the front glass: margin below the sand line, the air band above water.
-    const needed = (h + h * FRAME_MARGIN) / (2 * (1 - AIR_BAND));
-    const halfExtent = Math.max(needed, (bounds.halfWidth * FRAME_MARGIN) / camera.aspect);
-    const centre = h - halfExtent * (1 - 2 * AIR_BAND);
-    const distance = halfExtent / Math.tan(halfFov) + bounds.halfDepth;
-    camera.position.set(0, centre + h * CAMERA_RISE, distance);
-    camera.lookAt(0, centre - h * CAMERA_DIP, 0);
-    camera.updateMatrixWorld();
+    if (!tankBounds) return;
+    frameTank(camera, tankBounds);
     tank?.fitBackdrop(camera);
     particles?.fit(camera);
   }
@@ -200,6 +210,7 @@ export function createRenderer(
         particles?.update(timeSec, lighting, art, stats.pixelRatio);
       }
       effects?.update(world, timeSec);
+      decor?.update(timeSec);
       nest?.update(world.nest);
       fish.update(world, alpha, timeSec);
       tank?.placeShadow(fish.group.position, fish.group.rotation.y, world.tuning.bodyLength);
@@ -242,7 +253,8 @@ export function createRenderer(
     dispose() {
       fish.dispose();
       tank?.dispose();
-      decor?.dispose();
+      if (decor) decor.dispose();
+      else decorModel.dispose();
       effects?.dispose();
       nest?.dispose();
       shafts?.dispose();

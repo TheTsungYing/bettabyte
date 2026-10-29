@@ -1,3 +1,4 @@
+import decorModelUrl from '../assets/decor/decor.glb?url';
 import fishModelUrl from '../assets/fish/betta.glb?url';
 import { createArtControls } from './debug/art-controls';
 import { createDebugControls } from './debug/controls';
@@ -14,6 +15,7 @@ import { createMemoryStore, loadMemory, memoryKey } from './platform/memory-stor
 import { resolveSeed } from './platform/seed';
 import { createSafeStorage } from './platform/storage';
 import { createArtTuning } from './render/art-tuning';
+import { type DecorModel, loadDecorModel } from './render/decor-model';
 import { type FishModel, loadFishModel } from './render/fish/model';
 import { createRenderer } from './render/renderer';
 import { isAsleep } from './sim/habits';
@@ -44,7 +46,7 @@ function applySchedule(world: World, settings: Readonly<Settings>): void {
   world.schedule.lightsOffHour = settings.lightsOffHour;
 }
 
-function main(fishModel: FishModel): void {
+function main(fishModel: FishModel, decorModel: DecorModel): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#scene');
   if (!canvas) throw new Error('BettaByte: #scene canvas not found');
 
@@ -69,7 +71,10 @@ function main(fishModel: FishModel): void {
   memory.start(window);
   const activity = trackActivity(window);
   const art = createArtTuning();
-  const renderer = createRenderer(canvas, fishModel, { renderScale: settings.renderScale, art });
+  const renderer = createRenderer(canvas, fishModel, decorModel, {
+    renderScale: settings.renderScale,
+    art,
+  });
   const pointer = trackPointer(window);
   const clicks = trackClicks(window);
   const glassPoint = vec3();
@@ -242,8 +247,8 @@ function main(fishModel: FishModel): void {
   loop.start();
 }
 
-// The model ships with the wallpaper (Lively serves it from a local virtual host), so this
+// The models ship with the wallpaper (Lively serves them from a local virtual host), so this
 // only fails on a broken build.
-loadFishModel(fishModelUrl)
-  .then(main)
+Promise.all([loadFishModel(fishModelUrl), loadDecorModel(decorModelUrl)])
+  .then(([fish, decor]) => main(fish, decor))
   .catch((error: unknown) => console.error('BettaByte: failed to start', error));

@@ -49,9 +49,9 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 |---|---|---|
 | Lively | `docs/pitfalls/lively.md` | 動到 Lively 橋接、游標輸入、`lively/*.json`、打包流程，或在 Lively 裡測試時 |
 | 效能 | `docs/pitfalls/performance.md` | 量 CPU／RAM／GPU、判斷新效果是否符合資源目標、調整幀率或解析度時 |
-| Three.js | `docs/pitfalls/threejs.md` | 寫 shader 注入或自訂 shader、調整顏色、霧或半透明物件時 |
+| Three.js | `docs/pitfalls/threejs.md` | 寫 shader 注入或自訂 shader、用模型的貼圖自己建材質、調整顏色、霧或半透明物件時 |
 | 工具鏈 | `docs/pitfalls/toolchain.md` | 升級或新增 TS／Vite／Vitest／Biome，或調整 tsconfig、biome.json 時 |
-| Blender | `docs/pitfalls/blender.md` | 改 `scripts/blender/` 的建模腳本、重新匯出魚模型，或透過 Blender MCP 操作 Blender 時 |
+| Blender | `docs/pitfalls/blender.md` | 改 `scripts/blender/` 的建模腳本、重新匯出魚或擺設模型，或透過 Blender MCP 操作 Blender 時 |
 | 格式說明 | `docs/pitfalls/README.md` | 新增雷區時 |
 
 ## 標準改動流程
@@ -93,6 +93,7 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
 | `docs/pitfalls/<主題>.md` | 已驗證的坑 |
 | `docs/plans/plan_<slug>.md` | 單一任務的執行計畫 |
 | `docs/fish-model-spec.md` | 外部製作魚模型時的交付規格 |
+| `docs/decor-model-spec.md` | 擺設模型（榕的葉片、沉木、根莖、吸盤）的交付規格 |
 | `CHANGELOG.md` | 主人感受得到的變更 |
 
 每件事只寫在一個地方，其他地方用連結指過去。指令清單以 `package.json` 為準。
