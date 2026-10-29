@@ -16,7 +16,11 @@ const BANK_MAX = 0.25;
 /** Gentle bob (BL, Hz) that fades in as the fish slows to a hover. */
 const BOB_AMPLITUDE = 0.02;
 const BOB_HZ = 0.35;
-/** Lying on a leaf or asleep: the body tilts this far (rad, about 15 degrees) onto one side. */
+/**
+ * Lying on a leaf or asleep: the body tilts this far (rad, about 15 degrees) onto one side, its
+ * back toward the viewer (+z) whichever way it faces, as the perch leaves tilt their near edge
+ * down; facing the glass or away from it, it hardly tilts.
+ */
 const SLUMP_ROLL = 0.26;
 /** ...and the long fins sag this far toward folded. */
 const SLUMP_FOLD = 0.35;
@@ -140,7 +144,10 @@ export function createFishView(model: FishModel, options: FishViewOptions = {}):
       );
       const bank = BANK_GAIN * heading.rate * Math.min(speed + 0.3, 3);
       const slump = lerp(pose0.slump, pose.slump, a);
-      const roll = -clamp(bank, -BANK_MAX, BANK_MAX) + SLUMP_ROLL * slump;
+      // With rotation order YZX a positive roll tips the back toward +z when the fish faces +x
+      // (yaw 0) and away when it faces -x: follow the sign of cos(yaw), easing through zero.
+      const lean = clamp(4 * Math.cos(heading.yaw), -1, 1);
+      const roll = -clamp(bank, -BANK_MAX, BANK_MAX) + SLUMP_ROLL * slump * lean;
       // Yaw comes from the same smooth curve the spine uses, so head and body agree.
       group.rotation.set(roll, heading.yaw, lerp(k0.pitch, k.pitch, a));
       group.scale.setScalar(bl);

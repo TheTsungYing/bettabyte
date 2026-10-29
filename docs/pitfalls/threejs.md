@@ -38,3 +38,10 @@
 - **原因**：`GLTFLoader` 用 `PropertyBinding.sanitizeNodeName` 處理名稱，會刪掉 `.`、`:`、`/`、`[`、`]`，`fin.caudal` 變成 `fincaudal`。原本的名稱放在節點的 `userData.name`。有多個 primitive 的節點（例如帶第二個材質的 `body`）會載成 `Group`，底下的 `Mesh` 自己沒有 `userData.name`，要往上找。
 - **正確做法**：一律讀 `userData.name`，沿著父節點往上找（`model.ts` 的 `partName`）。
 - **驗證**：讀 three 0.186.1 的 `GLTFLoader.js`（`createUniqueName`、`loadNode` 設定 `userData.name` 的地方）；`model.test.ts` 用同樣形狀的場景測試。
+
+## 自己建的材質用 glTF 的法線貼圖，凹凸會反過來
+
+- **症狀**：擺設的葉脈在 Blender 預覽是凹下去的，到了桌布變成凸起，高光裡側脈的明暗方向也跟著相反。
+- **原因**：glTF 的貼圖 `flipY` 是 false，UV 的 v 軸和 three 預設的方向相反。模型沒有切線屬性時，`GLTFLoader` 會在它自己建立的材質上把 `normalScale.y` 乘以 −1，把方向補回來。如果只拿模型裡的貼圖，自己 `new MeshStandardMaterial`，就少了這一步。
+- **正確做法**：自己建材質時設 `normalScale: new THREE.Vector2(1, -1)`，見 `src/render/decor.ts` 的 `createDecorView`。魚的材質（`src/render/fish/fish-view.ts`）也是自己建的，目前還沒加，要等魚的外觀重新驗收時一起確認。
+- **驗證**：three r186，2026-10-29。擺設的材質審查拿 Blender 算圖和桌布截圖比對凹凸方向，加上這個設定之後，桌布裡的葉脈也是凹的。

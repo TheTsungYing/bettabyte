@@ -1,199 +1,347 @@
 import * as THREE from 'three';
-import type { Decor, Leaf } from '../sim/decor';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { Decor } from '../sim/decor';
+import { TAU } from '../sim/math';
 import type { TankBounds } from '../sim/world';
+import type { ArtTuning } from './art-tuning';
+import { type LeafPlacement, layoutDecor, placeRhizome, stemGeometry } from './decor-layout';
+import type { DecorModel } from './decor-model';
+import { replaceOnce } from './shader';
 
-/** Leaf blade resolution: along the length and across. */
-const ALONG = 12;
-const ACROSS = 4;
-const LEAF_DARK = new THREE.Color(0x1f4a24);
-const LEAF_LIGHT = new THREE.Color(0x3f7a3a);
-const MIDRIB = new THREE.Color(0x6c9a55);
-const STEM = new THREE.Color(0x2f4a26);
-const STEM_RADIUS = 0.006;
-const STEM_SIDES = 6;
+/** The owner's sway (Q8): a leaf tip moves about 3% of the leaf's length. */
+const SWAY_SHARE = 0.03;
+/** The side-to-side wobble, relative to the bob across the blade. */
+const WOBBLE_SHARE = 0.35;
+/** Sway periods (s): two for the bob, one for the wobble; slow and never in step. */
+const SWAY_PERIODS = [5.2, 3.9, 6.1] as const;
+/** Glossy leaves; petioles a little less; the corky rhizome less again; old wood dull. */
+const LEAF_ROUGHNESS = 0.35;
+const STEM_ROUGHNESS = 0.5;
+const RHIZOME_ROUGHNESS = 0.75;
+const WOOD_ROUGHNESS = 0.85;
+/** Old wood from dark crevices (`_bark` 0) to worn ridges (1), linear RGB, as the reviews saw it. */
+const BARK_DARK = [0.035, 0.019, 0.01] as const;
+const BARK_LIGHT = [0.18, 0.098, 0.055] as const;
+/**
+ * Light through a leaf from behind: its share, and how much yellower than the leaf it is. Only
+ * blades let light through: anything rougher than halfway to a petiole's roughness is solid.
+ */
+const LEAF_GLOW = 0.5;
+const LEAF_GLOW_TINT = [0.9, 1.15, 0.45] as const;
+const GLOW_ROUGHNESS = (LEAF_ROUGHNESS + STEM_ROUGHNESS) / 2;
+/**
+ * Share of the environment map's reflection the plant keeps: its cyan sky, several times brighter
+ * than the water around it, glazes a leaf like porcelain.
+ */
+const PLANT_ENV_SPECULAR = 0.15;
+/**
+ * Share of the glint a light from behind the plant (the cyan rim light) leaves on it: at full
+ * strength it turns a slanted leaf pale blue, like glass. Its diffuse and the leaf glow stay.
+ */
+const PLANT_RIM_GLINT = 0.2;
+/** Clear plastic suction cup. */
+const CUP_COLOR = 0xc8d4d0;
 
 export interface DecorView {
   readonly group: THREE.Group;
+  /**
+   * Leaves, wood, rhizome and stems: one mesh, one material. Later effects can add their own shader
+   * code after the sway's: wrap `onBeforeCompile` (call the previous one first) and extend
+   * `customProgramCacheKey`. The mesh is in world space, so after `#include <begin_vertex>`
+   * `transformed` is the swaying world position.
+   */
+  readonly plantMaterial: THREE.MeshStandardMaterial;
+  /** Advances the sway; `timeSec` is the render clock. */
+  update(timeSec: number): void;
   dispose(): void;
 }
 
-const along = new THREE.Vector3();
-const across = new THREE.Vector3();
-const up = new THREE.Vector3();
-const point = new THREE.Vector3();
-const color = new THREE.Color();
-
-/** Unit vector a leaf points along (yaw about +y, pitch tipping the end up). */
-function leafAxis(leaf: Leaf, out: THREE.Vector3): THREE.Vector3 {
-  const c = Math.cos(leaf.pitch);
-  return out.set(c * Math.cos(leaf.yaw), Math.sin(leaf.pitch), -c * Math.sin(leaf.yaw));
+export interface DecorViewOptions {
+  readonly bodyLength: number;
+  /** Height of the sand at (x, z), where the driftwood stands. */
+  readonly floorAt: (x: number, z: number) => number;
+  /** Live look settings; `plants` drives the sway. */
+  readonly art: ArtTuning;
+  /** The renderer's texture anisotropy limit. */
+  readonly maxAnisotropy?: number;
 }
 
-/** End of the blade where its stalk joins: toward `toward` (the plant's root or the cup). */
-export function leafBase(
-  leaf: Leaf,
-  toward: Readonly<THREE.Vector3>,
-  out: THREE.Vector3,
-): THREE.Vector3 {
-  leafAxis(leaf, along);
-  const half = leaf.length / 2;
-  const ax = leaf.center.x + along.x * half;
-  const ay = leaf.center.y + along.y * half;
-  const az = leaf.center.z + along.z * half;
-  const bx = leaf.center.x - along.x * half;
-  const by = leaf.center.y - along.y * half;
-  const bz = leaf.center.z - along.z * half;
-  const da = (ax - toward.x) ** 2 + (ay - toward.y) ** 2 + (az - toward.z) ** 2;
-  const db = (bx - toward.x) ** 2 + (by - toward.y) ** 2 + (bz - toward.z) ** 2;
-  return da < db ? out.set(ax, ay, az) : out.set(bx, by, bz);
+export interface PlantUniforms {
+  /** Sway phases (rad) of the two bobs and the wobble, wrapped on the CPU for float precision. */
+  uPlantClock: { value: THREE.Vector3 };
+  /** Multiplier on the sway: the art panel's `plants.sway`, 0 when the sway is off. */
+  uPlantSway: { value: number };
+  uLeafGlow: { value: number };
 }
 
-/** Appends one broad leaf (pointed oval, edges curling down, a paler midrib) to the buffers. */
-function addLeaf(leaf: Leaf, positions: number[], colors: number[], indices: number[]): void {
-  leafAxis(leaf, along);
-  // Across the blade: horizontal, perpendicular to the axis; the blade's normal is up-ish.
-  across.set(Math.sin(leaf.yaw), 0, Math.cos(leaf.yaw));
-  up.crossVectors(across, along).normalize();
-  const first = positions.length / 3;
-  for (let i = 0; i <= ALONG; i++) {
-    const u = i / ALONG;
-    // Pointed at both ends, widest a little past the middle.
-    const halfWidth = (leaf.width / 2) * Math.sin(Math.PI * u) ** 0.75 * (0.85 + 0.3 * u);
-    // The blade arches along its length.
-    const arch = 0.08 * leaf.length * Math.sin(Math.PI * u);
-    for (let j = 0; j <= ACROSS; j++) {
-      const v = (j / ACROSS) * 2 - 1;
-      const droop = 0.18 * leaf.width * v * v;
-      point
-        .copy(leaf.center as THREE.Vector3)
-        .addScaledVector(along, (u - 0.5) * leaf.length)
-        .addScaledVector(across, v * halfWidth)
-        .addScaledVector(up, arch - droop);
-      positions.push(point.x, point.y, point.z);
-      color.copy(LEAF_DARK).lerp(LEAF_LIGHT, 0.35 + 0.4 * u * (1 - Math.abs(v)));
-      if (j === ACROSS / 2) color.lerp(MIDRIB, 0.5);
-      colors.push(color.r, color.g, color.b);
-    }
-  }
-  const row = ACROSS + 1;
-  for (let i = 0; i < ALONG; i++) {
-    for (let j = 0; j < ACROSS; j++) {
-      const a = first + i * row + j;
-      indices.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
-    }
-  }
+export function createPlantUniforms(): PlantUniforms {
+  return {
+    uPlantClock: { value: new THREE.Vector3() },
+    uPlantSway: { value: 1 },
+    uLeafGlow: { value: LEAF_GLOW },
+  };
 }
 
-/** Appends a thin tube from `from` to `to`, bowed a little, to the buffers. */
-function addStem(
-  from: Readonly<THREE.Vector3>,
-  to: Readonly<THREE.Vector3>,
-  positions: number[],
-  colors: number[],
-  indices: number[],
-): void {
-  const segments = 6;
-  const first = positions.length / 3;
-  const direction = new THREE.Vector3().subVectors(to, from);
-  const length = direction.length();
-  direction.normalize();
-  const side = new THREE.Vector3(0, 0, 1).cross(direction);
-  if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
-  side.normalize();
-  const other = new THREE.Vector3().crossVectors(direction, side);
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const centre = new THREE.Vector3()
-      .lerpVectors(from, to, t)
-      .addScaledVector(side, 0.06 * length * Math.sin(Math.PI * t));
-    const radius = STEM_RADIUS * (1.2 - 0.5 * t);
-    for (let k = 0; k < STEM_SIDES; k++) {
-      const angle = (k / STEM_SIDES) * Math.PI * 2;
-      point
-        .copy(centre)
-        .addScaledVector(side, Math.cos(angle) * radius)
-        .addScaledVector(other, Math.sin(angle) * radius);
-      positions.push(point.x, point.y, point.z);
-      colors.push(STEM.r, STEM.g, STEM.b);
-    }
-  }
-  for (let i = 0; i < segments; i++) {
-    for (let k = 0; k < STEM_SIDES; k++) {
-      const a = first + i * STEM_SIDES + k;
-      const b = first + i * STEM_SIDES + ((k + 1) % STEM_SIDES);
-      indices.push(a, a + STEM_SIDES, b, b, a + STEM_SIDES, b + STEM_SIDES);
-    }
-  }
-}
-
-function geometryOf(
-  positions: number[],
-  colors: number[],
-  indices: number[],
-): THREE.BufferGeometry {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
+/** Sets the sway phases for render time `timeSec`. */
+export function setPlantClock(uniforms: PlantUniforms, timeSec: number): void {
+  const [a, b, c] = SWAY_PERIODS;
+  uniforms.uPlantClock.value.set(
+    ((timeSec % a) / a) * TAU,
+    ((timeSec % b) / b) * TAU,
+    ((timeSec % c) / c) * TAU,
+  );
 }
 
 /**
- * The plant clump and the hammock leaf, built once from the sim's layout so the fish lies
- * exactly on the leaves it perches on. One mesh for every leaf and stalk, one for the cup.
+ * Sway in the vertex shader. Per vertex: aSway = (weight, phase, roughness), the weight being
+ * `_sway²` (0 at the leaf's base, 1 at its tip); aSwayN and aSwayS = how far the full sway moves
+ * it across the blade and sideways (world units). The roughness rides along to the fragment
+ * shader: one material serves glossy leaves and dull wood.
  */
-export function createDecorView(decor: Decor, bounds: TankBounds): DecorView {
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-  const root = new THREE.Vector3(decor.plant.base.x, decor.plant.base.y, decor.plant.base.z);
-  const base = new THREE.Vector3();
-  for (const leaf of decor.plant.leaves) {
-    addLeaf(leaf, positions, colors, indices);
-    leafBase(leaf, root, base);
-    // Stalks rise from a spread of points around the root, not one pin.
-    const foot = root
-      .clone()
-      .add(new THREE.Vector3((base.x - root.x) * 0.25, 0.02, (base.z - root.z) * 0.25));
-    addStem(foot, base, positions, colors, indices);
+export function injectPlantSway(vertexShader: string): string {
+  const source = replaceOnce(
+    vertexShader,
+    '#include <common>',
+    /* glsl */ `#include <common>
+uniform vec3 uPlantClock;
+uniform float uPlantSway;
+attribute vec3 aSway;
+attribute vec3 aSwayN;
+attribute vec3 aSwayS;
+varying float vPlantRoughness;`,
+  );
+  return replaceOnce(
+    source,
+    '#include <begin_vertex>',
+    /* glsl */ `#include <begin_vertex>
+vPlantRoughness = aSway.z;
+{
+  float plantBob = 0.65 * sin( uPlantClock.x + aSway.y ) + 0.35 * sin( uPlantClock.y + 1.7 * aSway.y );
+  float plantWobble = sin( uPlantClock.z + 2.3 * aSway.y );
+  transformed += uPlantSway * aSway.x * ( aSwayN * plantBob + aSwayS * plantWobble );
+}`,
+  );
+}
+
+/**
+ * Light shining through a leaf from behind: each directional light also lights the side facing
+ * away from it, a little and yellower. Cheap stand-in for transmission (docs/decor-model-spec.md).
+ * Also dims the environment map's reflection (PLANT_ENV_SPECULAR) and the glint of lights from
+ * behind (PLANT_RIM_GLINT).
+ */
+export function injectLeafBacklight(fragmentShader: string): string {
+  const [r, g, b] = LEAF_GLOW_TINT;
+  let source = replaceOnce(
+    fragmentShader,
+    '#include <common>',
+    '#include <common>\nuniform float uLeafGlow;\nvarying float vPlantRoughness;',
+  );
+  source = replaceOnce(
+    source,
+    '#include <roughnessmap_fragment>',
+    '#include <roughnessmap_fragment>\nroughnessFactor = vPlantRoughness;',
+  );
+  source = replaceOnce(
+    source,
+    '#include <lights_physical_pars_fragment>',
+    // Wraps three's own RE_Direct_Physical: same parameters as in r186, so check them when three
+    // is upgraded (a mismatch fails the compile and the whole plant disappears).
+    /* glsl */ `#include <lights_physical_pars_fragment>
+void RE_Direct_Plant( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+  vec3 before = reflectedLight.directSpecular;
+  RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  // View space: a light behind the plant lies toward -z.
+  float behind = smoothstep( 0.0, 0.5, - directLight.direction.z );
+  reflectedLight.directSpecular = mix( reflectedLight.directSpecular, before, ${(1 - PLANT_RIM_GLINT).toFixed(2)} * behind );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Plant`,
+  );
+  source = replaceOnce(
+    source,
+    '#include <lights_fragment_maps>',
+    `#include <lights_fragment_maps>\n#if defined( RE_IndirectSpecular )\nradiance *= ${PLANT_ENV_SPECULAR.toFixed(2)};\n#endif`,
+  );
+  return replaceOnce(
+    source,
+    '#include <lights_fragment_begin>',
+    /* glsl */ `#include <lights_fragment_begin>
+#if NUM_DIR_LIGHTS > 0
+{
+  // A Lambert lobe like directDiffuse's own (1/pi), on the blades only.
+  vec3 leafGlow = uLeafGlow * RECIPROCAL_PI * diffuseColor.rgb * vec3( ${r.toFixed(3)}, ${g.toFixed(3)}, ${b.toFixed(3)} )
+    * ( 1.0 - step( ${GLOW_ROUGHNESS.toFixed(3)}, vPlantRoughness ) );
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+    reflectedLight.directDiffuse += leafGlow * directionalLights[ i ].color * saturate( - dot( geometryNormal, directionalLights[ i ].direction ) );
   }
-  const { mount, leaf: hammock } = decor.hammock;
-  const cup = new THREE.Vector3(mount.x, mount.y, mount.z);
-  addLeaf(hammock, positions, colors, indices);
-  leafBase(hammock, cup, base);
-  addStem(cup.clone().add(new THREE.Vector3(-0.012, 0, 0)), base, positions, colors, indices);
+  #pragma unroll_loop_end
+}
+#endif`,
+  );
+}
 
-  const leafMaterial = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    roughness: 0.65,
+/** Makes `material` sway and glow from behind like a leaf. */
+export function applyPlantShader(material: THREE.Material, uniforms: PlantUniforms): void {
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = injectPlantSway(shader.vertexShader);
+    shader.fragmentShader = injectLeafBacklight(shader.fragmentShader);
+  };
+  material.customProgramCacheKey = () => 'bettabyte-plant';
+}
+
+const normal = new THREE.Vector3();
+const side = new THREE.Vector3();
+
+/** A leaf part placed in the world, with its tint and sway attributes. */
+function placedLeaf(source: THREE.BufferGeometry, leaf: LeafPlacement): THREE.BufferGeometry {
+  const geometry = source.clone();
+  geometry.applyMatrix4(leaf.matrix);
+  const count = geometry.getAttribute('position').count;
+  const weights = source.getAttribute('_sway');
+  const amplitude = SWAY_SHARE * leaf.length * leaf.sway;
+  // Across the blade and sideways: the blade frame's y and z axes.
+  normal.setFromMatrixColumn(leaf.matrix, 1).normalize().multiplyScalar(amplitude);
+  side
+    .setFromMatrixColumn(leaf.matrix, 2)
+    .normalize()
+    .multiplyScalar(amplitude * WOBBLE_SHARE);
+  const sway = new Float32Array(count * 3);
+  const across = new Float32Array(count * 3);
+  const sideways = new Float32Array(count * 3);
+  const color = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const w = weights ? weights.getX(i) : 0;
+    sway[i * 3] = w * w;
+    sway[i * 3 + 1] = leaf.phase;
+    sway[i * 3 + 2] = w > 0 ? LEAF_ROUGHNESS : STEM_ROUGHNESS;
+    normal.toArray(across, i * 3);
+    side.toArray(sideways, i * 3);
+    leaf.tint.toArray(color, i * 3);
+  }
+  geometry.deleteAttribute('_sway');
+  geometry.setAttribute('aSway', new THREE.BufferAttribute(sway, 3));
+  geometry.setAttribute('aSwayN', new THREE.BufferAttribute(across, 3));
+  geometry.setAttribute('aSwayS', new THREE.BufferAttribute(sideways, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  return geometry;
+}
+
+/** Still parts (wood, rhizome, stems): the same attributes, swaying nowhere, untinted. */
+function still(geometry: THREE.BufferGeometry, roughness: number): THREE.BufferGeometry {
+  const count = geometry.getAttribute('position').count;
+  const sway = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) sway[i * 3 + 2] = roughness;
+  geometry.deleteAttribute('_sway');
+  geometry.setAttribute('aSway', new THREE.BufferAttribute(sway, 3));
+  geometry.setAttribute('aSwayN', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute('aSwayS', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
+  return geometry;
+}
+
+/** The driftwood in the world, coloured by its `_bark`: its uvs only point at white. */
+function wood(source: THREE.BufferGeometry, matrix: THREE.Matrix4): THREE.BufferGeometry {
+  const geometry = still(source.clone().applyMatrix4(matrix), WOOD_ROUGHNESS);
+  const bark = source.getAttribute('_bark');
+  const color = geometry.getAttribute('color');
+  if (bark) {
+    for (let i = 0; i < color.count; i++) {
+      const t = bark.getX(i);
+      color.setXYZ(
+        i,
+        BARK_DARK[0] + (BARK_LIGHT[0] - BARK_DARK[0]) * t,
+        BARK_DARK[1] + (BARK_LIGHT[1] - BARK_DARK[1]) * t,
+        BARK_DARK[2] + (BARK_LIGHT[2] - BARK_DARK[2]) * t,
+      );
+    }
+  }
+  geometry.deleteAttribute('_bark');
+  return geometry;
+}
+
+/** Every leaf, the driftwood, the rhizome and the stems as one geometry in world space. */
+export function buildPlantGeometry(
+  model: DecorModel,
+  decor: Decor,
+  bounds: TankBounds,
+  options: Pick<DecorViewOptions, 'bodyLength' | 'floorAt'>,
+): { plant: THREE.BufferGeometry; cup: THREE.BufferGeometry } {
+  const layout = layoutDecor(decor, bounds, options.bodyLength, model.parts, options.floorAt);
+  const pieces = layout.leaves.map((leaf) => placedLeaf(model.geometries[leaf.part], leaf));
+  pieces.push(wood(model.geometries.driftwood, layout.plant));
+  pieces.push(still(placeRhizome(model.geometries.rhizome, layout), RHIZOME_ROUGHNESS));
+  pieces.push(still(stemGeometry(layout.stems), STEM_ROUGHNESS));
+  const plant = mergeGeometries(pieces);
+  if (!plant) throw new Error('BettaByte: could not merge the plant');
+  for (const piece of pieces) piece.dispose();
+  const cup = model.geometries.cup.clone().applyMatrix4(layout.cup);
+  return { plant, cup };
+}
+
+/**
+ * The plant on its driftwood and the hammock leaf: parts of the decor model placed from the sim's
+ * layout, so the fish lies exactly on the leaves it perches on. One mesh for every leaf, the
+ * wood, the rhizome and the stems; one for the suction cup.
+ */
+export function createDecorView(
+  decor: Decor,
+  bounds: TankBounds,
+  model: DecorModel,
+  options: DecorViewOptions,
+): DecorView {
+  const { plant: plantGeometry, cup: cupGeometry } = buildPlantGeometry(
+    model,
+    decor,
+    bounds,
+    options,
+  );
+  const { color, normal: normalMap } = model.textures;
+  // Leaves are often seen at a slant; their veins would blur without anisotropy.
+  color.anisotropy = Math.min(4, options.maxAnisotropy ?? 1);
+  normalMap.anisotropy = color.anisotropy;
+
+  const uniforms = createPlantUniforms();
+  const plantMaterial = new THREE.MeshStandardMaterial({
+    map: color,
+    normalMap,
+    roughness: LEAF_ROUGHNESS,
     metalness: 0,
+    // Tangent-space normals with no tangents: GLTFLoader flips their y for such models, and a
+    // material made here must too, or every vein stands up instead of sinking in.
+    normalScale: new THREE.Vector2(1, -1),
+    // Per-leaf tint: young leaves paler, the rest a little different from each other.
+    vertexColors: true,
   });
-  const plant = new THREE.Mesh(geometryOf(positions, colors, indices), leafMaterial);
+  applyPlantShader(plantMaterial, uniforms);
+  const plant = new THREE.Mesh(plantGeometry, plantMaterial);
 
-  // The suction cup: a small, half-clear disc pressed to the right glass.
-  const cupGeometry = new THREE.CylinderGeometry(0.022, 0.026, 0.01, 16);
-  cupGeometry.rotateZ(Math.PI / 2);
   const cupMaterial = new THREE.MeshStandardMaterial({
-    color: 0xc8d4d0,
+    color: CUP_COLOR,
     roughness: 0.3,
     transparent: true,
     opacity: 0.55,
     depthWrite: false,
   });
-  const cupMesh = new THREE.Mesh(cupGeometry, cupMaterial);
-  cupMesh.position.set(bounds.halfWidth - 0.006, mount.y, mount.z);
+  const cup = new THREE.Mesh(cupGeometry, cupMaterial);
 
   const group = new THREE.Group();
-  group.add(plant, cupMesh);
+  group.add(plant, cup);
+  const { plants } = options.art;
   return {
     group,
+    plantMaterial,
+    update(timeSec) {
+      setPlantClock(uniforms, timeSec);
+      uniforms.uPlantSway.value = plants.enabled ? plants.sway : 0;
+    },
     dispose() {
-      plant.geometry.dispose();
-      leafMaterial.dispose();
+      plantGeometry.dispose();
       cupGeometry.dispose();
+      plantMaterial.dispose();
       cupMaterial.dispose();
+      model.dispose();
     },
   };
 }

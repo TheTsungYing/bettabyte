@@ -86,7 +86,7 @@ export function avoidObstacles(
   let urgency = 0;
   for (let i = 0; i < decor.obstacles.length; i++) {
     const o = decor.obstacles[i];
-    if (!o || i === ignore) continue;
+    if (!o || i === ignore || (o.partOf !== undefined && o.partOf === ignore)) continue;
     for (let k = 0; k < 2; k++) {
       setVec3(
         probePoint,
