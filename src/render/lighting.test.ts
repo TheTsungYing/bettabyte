@@ -57,4 +57,15 @@ describe('lightingFor', () => {
     expect(redness(dusk.shaftColor)).toBeGreaterThan(redness(day.shaftColor) + 0.2);
     expect(redness(dusk.causticColor)).toBeGreaterThan(redness(day.causticColor) + 0.15);
   });
+
+  it('tints the water and its surface amber at dusk, not just darker', () => {
+    const plain = lightingFor(0.5, 0, createLighting());
+    const dusk = lightingFor(0.5, 1, createLighting());
+    const amber = (c: { r: number; g: number; b: number }) => c.r - c.b;
+    expect(amber(dusk.waterTop)).toBeGreaterThan(amber(plain.waterTop) + 0.05);
+    expect(amber(dusk.surface)).toBeGreaterThan(amber(plain.surface) + 0.2);
+    expect(dusk.glow.r).toBeGreaterThan(plain.glow.r);
+    // The surface spans the top of the screen, where the desktop icons sit: warmer, not brighter.
+    expect(luminance(dusk.surface)).toBeLessThanOrEqual(luminance(plain.surface) * 1.05);
+  });
 });

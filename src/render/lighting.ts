@@ -122,14 +122,27 @@ const NIGHT = {
   particles: 0.4,
 };
 
-/** Halfway through lights-on or lights-off the light warms, like a sunrise or sunset. */
-const WARM_TOP = rgb(0xffb878);
-const WARM_WATER = rgb(0x3d3a2c);
-const WARM_TOP_MIX = 0.6;
-const WARM_WATER_MIX = 0.3;
+/**
+ * Halfway through lights-on or lights-off the light warms, like a sunrise or sunset. The water
+ * takes an amber tint rather than a grey one: a grey-olive mix only read as "darker day".
+ */
+const WARM_TOP = rgb(0xffa860);
+const WARM_WATER = rgb(0x4a3418);
+const WARM_TOP_MIX = 0.75;
+const WARM_WATER_MIX = 0.35;
+/**
+ * The underside of the surface catches the golden light most: it is what reads as dusk. The gold
+ * is scaled to the surface's own brightness, so the top of the screen (desktop icons) gets no
+ * brighter.
+ */
+const WARM_SURFACE = rgb(0xb8783c);
+const WARM_SURFACE_MIX = 0.7;
+const warmSurface: Rgb = { r: 0, g: 0, b: 0 };
+/** Light pooling under the surface at dusk, added to the day's glow. */
+const WARM_GLOW = { r: 0.06, g: 0.035, b: 0.005 };
 /** Caustics and shafts turn golden at dawn and dusk. */
-const WARM_LIGHT = rgb(0xffc480);
-const WARM_LIGHT_MIX = 0.75;
+const WARM_LIGHT = rgb(0xffb45c);
+const WARM_LIGHT_MIX = 0.9;
 
 function mix(out: Rgb, a: Rgb, b: Rgb, t: number): Rgb {
   out.r = lerp(a.r, b.r, t);
@@ -157,9 +170,16 @@ export function lightingFor(level: number, warmth: number, out: Lighting): Light
   mix(out.water, out.water, WARM_WATER, w * WARM_WATER_MIX * 0.5);
   mix(out.waterDeep, NIGHT.waterDeep, DAY.waterDeep, t);
   mix(out.glow, NIGHT.glow, DAY.glow, t);
+  out.glow.r += WARM_GLOW.r * w;
+  out.glow.g += WARM_GLOW.g * w;
+  out.glow.b += WARM_GLOW.b * w;
   mix(out.air, NIGHT.air, DAY.air, t);
   mix(out.surface, NIGHT.surface, DAY.surface, t);
-  mix(out.surface, out.surface, WARM_TOP, w * WARM_WATER_MIX);
+  const gold = luminance(out.surface) / luminance(WARM_SURFACE);
+  warmSurface.r = WARM_SURFACE.r * gold;
+  warmSurface.g = WARM_SURFACE.g * gold;
+  warmSurface.b = WARM_SURFACE.b * gold;
+  mix(out.surface, out.surface, warmSurface, w * WARM_SURFACE_MIX);
   out.shadow = lerp(NIGHT.shadow, DAY.shadow, t);
   out.caustic = lerp(NIGHT.caustic, DAY.caustic, t);
   mix(out.causticColor, NIGHT.causticColor, DAY.causticColor, t);
