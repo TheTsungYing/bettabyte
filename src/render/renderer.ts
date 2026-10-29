@@ -151,6 +151,7 @@ export function createRenderer(
   let particles: Particles | null = null;
   const lighting = createLighting();
   const caustics = createCaustics(0);
+  for (const { material, strength } of fish.causticSurfaces) caustics.addTo(material, strength);
 
   function ensureTank(bounds: TankBounds): void {
     if (tankBounds === bounds) return;
@@ -169,6 +170,9 @@ export function createRenderer(
       art,
       maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
     });
+    // The light from the rippling surface falls on the plant and on the fish's back too; less
+    // on the fish than on the pale sand, and less again on its thin fins.
+    caustics.addTo(decor.plantMaterial, 0.8);
     effects = createEffects(current);
     nest = createNestView(world.nest, world.decor, world.tuning.bodyLength);
     shafts = createLightShafts(world.bounds, -world.bounds.halfHeight);

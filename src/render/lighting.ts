@@ -1,4 +1,4 @@
-import { clamp, lerp } from '../sim/math';
+import { clamp, lerp, smoothstep } from '../sim/math';
 
 /** Where the key light over the tank sits; caustics and light shafts follow its direction. */
 export const TOP_LIGHT = { x: 0.8, y: 6, z: 2.5 } as const;
@@ -164,8 +164,8 @@ export function lightingFor(level: number, warmth: number, out: Lighting): Light
   out.caustic = lerp(NIGHT.caustic, DAY.caustic, t);
   mix(out.causticColor, NIGHT.causticColor, DAY.causticColor, t);
   mix(out.causticColor, out.causticColor, WARM_LIGHT, w * WARM_LIGHT_MIX);
-  // Beams need strong light: they fade out well before the room is dark.
-  out.shaft = lerp(NIGHT.shaft, DAY.shaft, t * t);
+  // Beams need strong light: gone before the room is dark, but still golden at mid-dusk.
+  out.shaft = lerp(NIGHT.shaft, DAY.shaft, smoothstep(0.15, 0.85, t));
   mix(out.shaftColor, NIGHT.shaftColor, DAY.shaftColor, t);
   mix(out.shaftColor, out.shaftColor, WARM_LIGHT, w * WARM_LIGHT_MIX);
   out.particles = lerp(NIGHT.particles, DAY.particles, t);

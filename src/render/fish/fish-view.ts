@@ -132,6 +132,8 @@ function ease(e: Eased, goal: number, dtSec: number, hz: number): number {
 
 export interface FishView {
   readonly group: THREE.Group;
+  /** Materials that catch caustics, with how strongly (the sand is 1). */
+  readonly causticSurfaces: readonly { material: THREE.Material; strength: number }[];
   /** Poses the fish between the previous and latest sim tick. */
   update(world: WorldView, alpha: number, timeSec: number): void;
   dispose(): void;
@@ -260,6 +262,11 @@ export function createFishView(model: FishModel, options: FishViewOptions = {}):
 
   return {
     group,
+    causticSurfaces: [
+      { material: bodyMaterial, strength: 0.5 },
+      { material: finRootMaterial, strength: 0.5 },
+      { material: finMaterial, strength: 0.3 },
+    ],
     update(world, alpha, timeSec) {
       const a = clamp(alpha, 0, 1);
       const { body: k, prevBody: k0, pose, prevPose: pose0 } = world.fish;

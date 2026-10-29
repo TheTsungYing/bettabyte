@@ -31,6 +31,11 @@ export interface Caustics {
    * `onBeforeCompile`, alongside any other injection; `strength` scales it for that material.
    */
   inject(shader: THREE.WebGLProgramParametersWithUniforms, strength?: number): void;
+  /**
+   * Adds caustics to a material that already has its own shader code (the fish's swimming, the
+   * plant's sway): runs after it, so the caustics land where the vertex really is.
+   */
+  addTo(material: THREE.Material, strength: number): void;
   update(timeSec: number, lighting: Readonly<Lighting>, art: Readonly<ArtTuning>): void;
   dispose(): void;
 }
@@ -128,6 +133,15 @@ export function createCaustics(surfaceY: number): Caustics {
 }
 #include <opaque_fragment>`,
       );
+    },
+    addTo(material, strength) {
+      const previous = material.onBeforeCompile.bind(material);
+      const previousKey = material.customProgramCacheKey.bind(material);
+      material.onBeforeCompile = (shader, renderer) => {
+        previous(shader, renderer);
+        this.inject(shader, strength);
+      };
+      material.customProgramCacheKey = () => `${previousKey()}-caustics-${strength.toFixed(3)}`;
     },
     update(timeSec, lighting, art) {
       const { caustics } = art;
