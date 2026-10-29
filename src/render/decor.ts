@@ -4,6 +4,7 @@ import type { Decor } from '../sim/decor';
 import { TAU } from '../sim/math';
 import type { TankBounds } from '../sim/world';
 import type { ArtTuning } from './art-tuning';
+import { createContactShadow } from './contact-shadow';
 import { type LeafPlacement, layoutDecor, placeRhizome, stemGeometry } from './decor-layout';
 import type { DecorModel } from './decor-model';
 import { replaceOnce } from './shader';
@@ -283,7 +284,8 @@ export function buildPlantGeometry(
 /**
  * The plant on its driftwood and the hammock leaf: parts of the decor model placed from the sim's
  * layout, so the fish lies exactly on the leaves it perches on. One mesh for every leaf, the
- * wood, the rhizome and the stems; one for the suction cup.
+ * wood, the rhizome and the stems; one for the suction cup; one for the shade where they meet
+ * the sand.
  */
 export function createDecorView(
   decor: Decor,
@@ -326,8 +328,14 @@ export function createDecorView(
   });
   const cup = new THREE.Mesh(cupGeometry, cupMaterial);
 
+  const contact = createContactShadow(
+    plantGeometry.getAttribute('position').array,
+    options.floorAt,
+  );
+
   const group = new THREE.Group();
   group.add(plant, cup);
+  if (contact) group.add(contact);
   const { plants } = options.art;
   return {
     group,
@@ -341,6 +349,11 @@ export function createDecorView(
       cupGeometry.dispose();
       plantMaterial.dispose();
       cupMaterial.dispose();
+      if (contact) {
+        contact.geometry.dispose();
+        contact.material.alphaMap?.dispose();
+        contact.material.dispose();
+      }
       model.dispose();
     },
   };
