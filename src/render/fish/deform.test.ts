@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { type FishDeformParams, injectFishDeform, injectFishPallor } from './deform';
 
-const A: FishDeformParams = { pivot: 0.4, pectoralHinge: { x: 0.06, y: -0.07, z: 0.08 } };
+const A: FishDeformParams = {
+  pivot: 0.4,
+  pectoralHinge: { x: 0.06, y: -0.07, z: 0.08 },
+  finRays: 21,
+};
 
 describe('injectFishDeform', () => {
   it('hooks into the vertex shaders of the materials the fish uses', () => {
@@ -15,6 +19,34 @@ describe('injectFishDeform', () => {
         source.indexOf('transformed = fishPosition'),
       );
     }
+  });
+
+  it('moves the long fins with the ripple and the fin physics', () => {
+    const source = injectFishDeform(THREE.ShaderLib.physical.vertexShader, A);
+    for (const declaration of [
+      'attribute vec4 aFin;',
+      'attribute vec3 aFinSlope;',
+      'attribute vec3 aAlongSlope;',
+      'uniform vec4 uFinRipple;',
+      'uniform vec3 uFinDrift;',
+      'uniform float uFinBreath;',
+      'attribute vec3 aFinRay;',
+      // Three free nodes per control ray.
+      'uniform vec4 uFinRays[ FISH_RAY_NODES ];',
+      '#define FISH_RAY_NODES 63',
+    ]) {
+      expect(source).toContain(declaration);
+    }
+    // Defined before fishDeform, called for the long fins after the fold, before the spine bend.
+    const motion = source.indexOf('fishFinMotion( p, n, w, aFin.w );');
+    expect(source.indexOf('void fishFinMotion')).toBeLessThan(source.indexOf('void fishDeform'));
+    expect(motion).toBeGreaterThan(source.indexOf('p.x -= FISH_FOLD_X * fold;'));
+    expect(motion).toBeLessThan(source.indexOf('fishSpineAt( FISH_PIVOT - p.x'));
+    // The physics' offsets come after the ripple, still in the rest pose.
+    const physics = source.indexOf('fishFinPhysics( p, n, w );');
+    expect(source.indexOf('void fishFinPhysics')).toBeLessThan(source.indexOf('void fishDeform'));
+    expect(physics).toBeGreaterThan(motion);
+    expect(physics).toBeLessThan(source.indexOf('fishSpineAt( FISH_PIVOT - p.x'));
   });
 
   it('hooks the night pallor into the fragment shaders', () => {

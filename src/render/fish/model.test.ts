@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { buildFishModel, FIN_ORDER, FinKind, partRole } from './model';
+import { RAY_NODES } from './fin-physics';
+import {
+  buildFishModel,
+  FIN_FLEX,
+  FIN_ORDER,
+  FIN_RAYS,
+  FinKind,
+  layOutFin,
+  partRole,
+  sampleFinRays,
+} from './model';
 
 describe('partRole', () => {
   it('maps the spec object names to deform kinds and sides', () => {
@@ -113,6 +123,45 @@ describe('buildFishModel', () => {
     expect(kinds).toEqual([1, 1, 1, 3, 3, 2, 2]);
     const sides = column(model.fins, 'aFin', 2).filter((_, i) => i % 3 === 0);
     expect(sides).toEqual([0, 0, 0, -1, 1, -1, 1]);
+    // Position along the rim from the UV's s; each stand-in fin's uvs are (0, 0), (1, 0), (0, 1).
+    expect(column(model.fins, 'aFin', 3).slice(0, 3)).toEqual([0, 1, 0]);
+    expect(model.fins.getAttribute('aFinSlope').itemSize).toBe(3);
+    expect(model.fins.getAttribute('aAlongSlope').itemSize).toBe(3);
+    // The body has no membrane: nothing along a rim, no slopes.
+    expect(column(model.body, 'aFin', 3).every((x) => x === 0)).toBe(true);
+    expect(column(model.body, 'aFinSlope', 0).every((x) => x === 0)).toBe(true);
+  });
+
+  it('gives the long fins control rays, in drawing order, and the pectorals none', () => {
+    const model = buildFishModel(fakeScene());
+    const { rays, nodes, normals } = model.finRays;
+    expect(rays).toBe(7 + 5 + 5 + 2 + 2);
+    expect(nodes.length).toBe(rays * RAY_NODES * 3);
+    expect(normals.length).toBe(rays * 3);
+    // aFinRay = (first ray + along * (count - 1), last ray, count - 1); stand-in along is 0, 1, 0.
+    const ray = (i: number) =>
+      [0, 1, 2].map((c) => model.fins.getAttribute('aFinRay').getComponent(i, c));
+    let first = 0;
+    for (const [k, name] of FIN_ORDER.entries()) {
+      const count = FIN_RAYS[name] ?? 0;
+      if (count === 0) {
+        expect(ray(k * 3)).toEqual([-1, -1, -1]);
+        continue;
+      }
+      expect(ray(k * 3)).toEqual([first, first + count - 1, count - 1]);
+      expect(ray(k * 3 + 1)).toEqual([first + count - 1, first + count - 1, count - 1]);
+      // The stand-in caudal is a triangle at x = -7: its rays lie in it, normal +z.
+      if (name === 'fin.caudal') {
+        expect(nodes[0]).toBeCloseTo(-7);
+        expect(normals[2]).toBeCloseTo(1);
+      }
+      first += count;
+    }
+    // Each fin's rays carry its pliancy: the tail most, the pelvics least.
+    expect(model.finRays.flex[0]).toBe(Math.fround(FIN_FLEX['fin.caudal'] as number));
+    expect(model.finRays.flex[rays - 1]).toBe(Math.fround(FIN_FLEX['fin.pelvic.R'] as number));
+    // The body moves with no control rays.
+    expect(column(model.body, 'aFinRay', 1).every((x) => x === -1)).toBe(true);
   });
 
   it('bakes node transforms into the vertices and reads the pectoral hinge', () => {
@@ -135,5 +184,198 @@ describe('buildFishModel', () => {
     const dorsal = scene.children.find((o) => o.userData.name === 'fin.dorsal');
     if (dorsal) scene.remove(dorsal);
     expect(() => buildFishModel(scene)).toThrow(/fin\.dorsal/);
+  });
+});
+
+/**
+ * A fan of rays laid out as multi_fan_fin in build_betta.py does: `rays` rays of `steps`
+ * segments, ray v from `ray(v)`, uv = (v * width, t) and `_fin` = t.
+ */
+function fan(
+  ray: (v: number) => [THREE.Vector3, THREE.Vector3],
+  rays: number,
+  steps: number,
+  width: number,
+  start = 0,
+) {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const fin: number[] = [];
+  const index: number[] = [];
+  for (let i = 0; i < rays; i++) {
+    const v = i / (rays - 1);
+    const [root, rim] = ray(v);
+    for (let j = 0; j <= steps; j++) {
+      const t = j / steps;
+      const p = root.clone().lerp(rim, t);
+      positions.push(p.x, p.y, p.z);
+      uvs.push(v * width, t);
+      fin.push(t);
+    }
+  }
+  for (let i = 0; i < rays - 1; i++) {
+    for (let j = 0; j < steps; j++) {
+      const a = start + i * (steps + 1) + j;
+      const b = start + (i + 1) * (steps + 1) + j;
+      index.push(a, b, b + 1, a, b + 1, a + 1);
+    }
+  }
+  return { positions, uvs, fin, index };
+}
+
+/** Several fans as one fin, laid out; also returns which fan each vertex came from. */
+function layOut(fans: ReturnType<typeof fan>[]) {
+  const positions = fans.flatMap((f) => f.positions);
+  const uvs = fans.flatMap((f) => f.uvs);
+  const layout = layOutFin(
+    new THREE.Float32BufferAttribute(positions, 3),
+    new THREE.Float32BufferAttribute(uvs, 2),
+    fans.flatMap((f) => f.fin),
+    fans.flatMap((f) => f.index),
+  );
+  const fanOf = fans.flatMap((f, k) => f.fin.map(() => k));
+  return { layout, positions, fanOf };
+}
+
+const STEPS = 6;
+/** Index of the first (root) vertex of ray `i`. */
+const rayStart = (i: number) => i * (STEPS + 1);
+
+describe('layOutFin', () => {
+  it('runs along a single fin from its first ray to its last, 0 to 1', () => {
+    // A dorsal: roots along the back, rays up and back; s spans 1.5 texture tiles.
+    const dorsal = fan(
+      (v) => [new THREE.Vector3(-v * 0.8, 0.2, 0), new THREE.Vector3(-0.1 - v * 0.7, 0.6, 0)],
+      9,
+      STEPS,
+      1.5,
+    );
+    const { layout } = layOut([dorsal]);
+    for (let i = 0; i < 9; i++) {
+      for (let j = 0; j <= STEPS; j++) expect(layout.along[rayStart(i) + j]).toBeCloseTo(i / 8);
+    }
+  });
+
+  it('reads a double tail as one rim, top to bottom, meeting at the midline', () => {
+    // Two lobes from the end of the peduncle, each from its outer edge (v = 0) to the midline.
+    const lobe = (upper: boolean, start: number) =>
+      fan(
+        (v) => {
+          const sign = upper ? 1 : -1;
+          const angle = (Math.PI / 2) * (1 + v * 0.95);
+          const root = new THREE.Vector3(0, sign * 0.06 * (1 - v), 0);
+          const rim = new THREE.Vector3(Math.cos(angle), sign * Math.sin(angle), 0)
+            .multiplyScalar(0.5)
+            .add(root);
+          return [root, rim];
+        },
+        11,
+        STEPS,
+        1.125,
+        start,
+      );
+    // Lower lobe first, as the model need not list them top to bottom.
+    const lower = lobe(false, 0);
+    const upper = lobe(true, lower.fin.length);
+    const { layout, positions, fanOf } = layOut([lower, upper]);
+
+    const rimOf = (k: number) =>
+      fanOf
+        .map((f, i) => ({ f, i }))
+        .filter(({ f, i }) => f === k && i % (STEPS + 1) === STEPS)
+        .map(({ i }) => ({ y: positions[i * 3 + 1] as number, along: layout.along[i] as number }));
+    const rim = [...rimOf(1), ...rimOf(0)].sort((a, b) => b.y - a.y);
+    for (const { along } of rim) {
+      expect(along).toBeGreaterThanOrEqual(0);
+      expect(along).toBeLessThanOrEqual(1);
+    }
+    // Top to bottom, the rim's position only grows: no jump back at the midline.
+    for (let i = 1; i < rim.length; i++) {
+      expect(rim[i]?.along).toBeGreaterThanOrEqual((rim[i - 1]?.along ?? 0) - 1e-6);
+    }
+    expect(rim[0]?.along).toBeCloseTo(0);
+    expect(rim[rim.length - 1]?.along).toBeCloseTo(1);
+    // Both lobes' inner edges sit at the middle of the rim.
+    for (const k of [0, 1]) {
+      expect(rimOf(k).at(-1)?.along).toBeCloseTo(0.5);
+    }
+  });
+
+  it('gives the slope of the fin weight: from root to rim, one over the ray length', () => {
+    // Straight rays of length 0.5 going up: _fin rises by 2 per model unit along +y.
+    const plate = fan(
+      (v) => [new THREE.Vector3(-v, 0, 0), new THREE.Vector3(-v, 0.5, 0)],
+      5,
+      STEPS,
+      1,
+    );
+    const { layout } = layOut([plate]);
+    const mid = rayStart(2) + 3;
+    expect(layout.finSlope[mid * 3]).toBeCloseTo(0);
+    expect(layout.finSlope[mid * 3 + 1]).toBeCloseTo(2);
+    expect(layout.finSlope[mid * 3 + 2]).toBeCloseTo(0);
+    // along grows by 1 over the fin's width of 1, toward -x where the later rays are.
+    expect(layout.alongSlope[mid * 3]).toBeCloseTo(-1);
+    expect(layout.alongSlope[mid * 3 + 1]).toBeCloseTo(0);
+  });
+});
+
+describe('sampleFinRays', () => {
+  const sample = (fans: ReturnType<typeof fan>[], count: number) => {
+    const { layout, positions } = layOut(fans);
+    const normals = positions.map((_, i) => (i % 3 === 2 ? 1 : 0));
+    return sampleFinRays(
+      new THREE.Float32BufferAttribute(positions, 3),
+      new THREE.Float32BufferAttribute(normals, 3),
+      fans.flatMap((f) => f.fin),
+      layout.along,
+      count,
+    );
+  };
+
+  it('puts each ray along the rim, its nodes evenly from root to rim', () => {
+    // Straight rays from (-v, 0) up to (-v, 0.6): ray k of 3 sits at v = k / 2.
+    const plate = fan(
+      (v) => [new THREE.Vector3(-v, 0, 0), new THREE.Vector3(-v, 0.6, 0)],
+      9,
+      STEPS,
+      1,
+    );
+    const { nodes, normals } = sample([plate], 3);
+    for (let r = 0; r < 3; r++) {
+      for (let j = 0; j < RAY_NODES; j++) {
+        const o = (r * RAY_NODES + j) * 3;
+        expect(nodes[o]).toBeCloseTo(-r / 2);
+        expect(nodes[o + 1]).toBeCloseTo((0.6 * j) / (RAY_NODES - 1));
+      }
+      expect(Array.from(normals.slice(r * 3, r * 3 + 3))).toEqual([0, 0, 1]);
+    }
+  });
+
+  it('puts the middle ray of a double tail where the lobes meet', () => {
+    // Two lobes from a common root line, fanning up and down from the midline.
+    const lobe = (sign: number, start: number) =>
+      fan(
+        (v) => {
+          const root = new THREE.Vector3(0, sign * 0.05 * (1 - v), 0);
+          const rim = new THREE.Vector3(-0.5, sign * 0.5 * (1 - v), 0);
+          return [root, rim];
+        },
+        5,
+        STEPS,
+        1,
+        start,
+      );
+    const upper = lobe(1, 0);
+    const lower = lobe(-1, upper.fin.length);
+    const { nodes } = sample([upper, lower], 3);
+    const middle = RAY_NODES * 3;
+    // Both inner edges lie on the midline: the middle ray runs straight back along it.
+    expect(nodes[middle + 1]).toBeCloseTo(0);
+    expect(nodes[middle + (RAY_NODES - 1) * 3]).toBeCloseTo(-0.5);
+    expect(nodes[middle + (RAY_NODES - 1) * 3 + 1]).toBeCloseTo(0);
+    // The outer rays are the top and bottom edges.
+    expect(nodes[(RAY_NODES - 1) * 3 + 1]).toBeCloseTo(0.5);
+    expect(nodes[(2 * RAY_NODES + RAY_NODES - 1) * 3 + 1]).toBeCloseTo(-0.5);
   });
 });

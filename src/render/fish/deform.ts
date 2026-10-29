@@ -1,5 +1,6 @@
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { replaceOnce } from '../shader';
+import { RAY_FREE_NODES } from './fin-physics';
 import { createSpineBuffer, SPINE_JOINTS } from './spine';
 
 /** What the deform shader needs to know about the model. */
@@ -8,6 +9,8 @@ export interface FishDeformParams {
   readonly pivot: number;
   /** Where the +z pectoral fin hinges; the other mirrors it. */
   readonly pectoralHinge: THREE.Vector3Like;
+  /** How many control rays the fin physics moves (see fin-physics.ts). */
+  readonly finRays: number;
 }
 
 /** Shared by every fish material; the renderer writes them once per frame. */
@@ -20,17 +23,32 @@ export interface FishUniforms {
   uFinFlutter: { value: number };
   /** 0-1: how far the long fins are swept back by speed. */
   uFold: { value: number };
+  /**
+   * Ripple across the long fins' membranes: rim amplitude per BL of free fin length, then the
+   * phases (rad) of its two waves across the membrane and of the sway in its plane.
+   */
+  uFinRipple: { value: THREE.Vector4 };
+  /** Slow phases (rad) that vary the ripple's strength and the fins' spread, so it never repeats. */
+  uFinDrift: { value: THREE.Vector3 };
+  /** How far (in uFold units) the long fins slowly open and close. */
+  uFinBreath: { value: number };
+  /** The fin physics' node offsets from rest, RAY_FREE_NODES per control ray (xyz). */
+  uFinRays: { value: Float32Array };
   /** 0-1: night pallor of a sleeping betta (washed-out colour). */
   uPallor: { value: number };
 }
 
-export function createFishUniforms(): FishUniforms {
+export function createFishUniforms(finRays: number): FishUniforms {
   return {
     uSpine: { value: createSpineBuffer() },
     uSpineFin: { value: createSpineBuffer() },
     uFinPhase: { value: 0 },
     uFinFlutter: { value: 0 },
     uFold: { value: 0 },
+    uFinRipple: { value: new THREE.Vector4() },
+    uFinDrift: { value: new THREE.Vector3() },
+    uFinBreath: { value: 0 },
+    uFinRays: { value: new Float32Array(Math.max(finRays, 1) * RAY_FREE_NODES * 4) },
     uPallor: { value: 0 },
   };
 }
@@ -39,6 +57,34 @@ const FOLD_Y = 0.35;
 const FOLD_X = 0.12;
 /** Pectoral flutter swing (rad) at full flutter. */
 const PEC_SWING = 0.55;
+/**
+ * The ripple's two waves, in waves per fin: root to rim, and along the whole rim. The first runs
+ * out and back along the rim, the second, weaker one out and forward, so the pattern never
+ * repeats exactly.
+ */
+const RIPPLE_WAVES_OUT = [0.8, 0.6] as const;
+const RIPPLE_WAVES_ALONG = [2, -1.3] as const;
+const RIPPLE_FIRST_SHARE = 0.65;
+/** The rim also breathes in and out in its own plane, this much of the ripple, so it shows side-on. */
+const RIPPLE_IN_PLANE = 0.5;
+/**
+ * The rays also sway across the fin, in its plane, this much of the ripple: they bend into
+ * travelling S-curves, which is what a side-on camera sees of silk in a current.
+ */
+const SWAY = 0.5;
+const SWAY_WAVES_OUT = 0.7;
+/**
+ * However they swing, the fins never reach further forward than this (model x, about the gill
+ * covers). They ease into it over the last this much (BL), so a sharp turn bends them back
+ * smoothly instead of creasing. A fin part that starts further forward (the pelvics hang below
+ * the throat) eases from where it starts.
+ */
+const HEAD_PLANE = 0.1;
+const HEAD_PLANE_SOFT = 0.15;
+/** The fin physics tilts a membrane's normal by at most this slope (0.8: about 39 degrees). */
+const MAX_TILT = 0.8;
+/** No fin moves as if it were longer than this (BL), however its rays are spaced. */
+const MAX_FREE_LENGTH = 1;
 
 const glslFloat = (value: number) => value.toFixed(5);
 
@@ -53,13 +99,102 @@ function declarations(params: FishDeformParams): string {
 #define FISH_PEC_Y ${glslFloat(hinge.y)}
 #define FISH_PEC_Z ${glslFloat(hinge.z)}
 #define FISH_PEC_SWING ${glslFloat(PEC_SWING)}
+#define FISH_RIPPLE_OUT_1 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_OUT[0])}
+#define FISH_RIPPLE_OUT_2 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_OUT[1])}
+#define FISH_RIPPLE_ALONG_1 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_ALONG[0])}
+#define FISH_RIPPLE_ALONG_2 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_ALONG[1])}
+#define FISH_RIPPLE_SHARE ${glslFloat(RIPPLE_FIRST_SHARE)}
+#define FISH_RIPPLE_IN_PLANE ${glslFloat(RIPPLE_IN_PLANE)}
+#define FISH_MAX_FREE_LENGTH ${glslFloat(MAX_FREE_LENGTH)}
+#define FISH_SWAY ${glslFloat(SWAY)}
+#define FISH_SWAY_OUT ${glslFloat(Math.PI * 2 * SWAY_WAVES_OUT)}
+#define FISH_HEAD_PLANE ${glslFloat(HEAD_PLANE)}
+#define FISH_HEAD_PLANE_SOFT ${glslFloat(HEAD_PLANE_SOFT)}
+#define FISH_MAX_TILT ${glslFloat(MAX_TILT)}
+#define FISH_RAY_NODES ${Math.max(params.finRays, 1) * RAY_FREE_NODES}
 
 uniform vec4 uSpine[ FISH_JOINTS + 1 ];
 uniform vec4 uSpineFin[ FISH_JOINTS + 1 ];
 uniform float uFinPhase;
 uniform float uFinFlutter;
 uniform float uFold;
-attribute vec3 aFin;
+uniform vec4 uFinRipple;
+uniform vec3 uFinDrift;
+uniform float uFinBreath;
+uniform vec4 uFinRays[ FISH_RAY_NODES ];
+attribute vec4 aFin;
+attribute vec3 aFinSlope;
+attribute vec3 aAlongSlope;
+attribute vec3 aFinRay;
+
+// Secondary motion of a long fin, in the rest pose: the ripple across the membrane and the
+// rays' sway in its plane. Both grow with the square of w, so the root stays on the
+// body, and scale with the fin's free length there (1 / |grad w|): long rays sway, short ones
+// barely. The normal tilts by the slope of the displacement across the membrane, so the sheen
+// moves.
+void fishFinMotion( inout vec3 p, inout vec3 n, float w, float along ) {
+  float slope = length( aFinSlope );
+  if ( slope < 1e-4 ) return;
+  vec3 outward = aFinSlope / slope;
+  vec3 across = aAlongSlope / max( length( aAlongSlope ), 1e-4 );
+  float reach = min( 1.0 / slope, FISH_MAX_FREE_LENGTH );
+  float w2 = w * w;
+  // Strength drifts along the rim and in time: some stretches move more, then settle.
+  float gust = 0.6 + 0.25 * sin( uFinDrift.x + 5.0 * along ) + 0.15 * sin( uFinDrift.y - 3.0 * along );
+
+  float a1 = FISH_RIPPLE_OUT_1 * w + FISH_RIPPLE_ALONG_1 * along - uFinRipple.y;
+  float a2 = FISH_RIPPLE_OUT_2 * w + FISH_RIPPLE_ALONG_2 * along - uFinRipple.z;
+  float wave = FISH_RIPPLE_SHARE * sin( a1 ) + ( 1.0 - FISH_RIPPLE_SHARE ) * sin( a2 );
+  vec3 waveSlope = FISH_RIPPLE_SHARE * cos( a1 )
+      * ( FISH_RIPPLE_OUT_1 * aFinSlope + FISH_RIPPLE_ALONG_1 * aAlongSlope )
+    + ( 1.0 - FISH_RIPPLE_SHARE ) * cos( a2 )
+      * ( FISH_RIPPLE_OUT_2 * aFinSlope + FISH_RIPPLE_ALONG_2 * aAlongSlope );
+  float ripple = uFinRipple.x * reach * gust;
+  float sway = FISH_SWAY * ripple * w2 * sin( FISH_SWAY_OUT * w + 2.5 * along - uFinRipple.w );
+
+  // Height off the membrane is ripple * w2 * wave; its slope tilts the normal.
+  vec3 heightSlope = ripple * ( w2 * waveSlope + 2.0 * w * wave * aFinSlope );
+  p += n * ( ripple * w2 * wave )
+    + outward * ( FISH_RIPPLE_IN_PLANE * ripple * w2 * cos( a1 ) )
+    + across * sway;
+  n = normalize( n - heightSlope );
+}
+
+// One control ray's offset at s = 0 (root) to 3 (rim), through its nodes at s = 1, 2, 3 (a
+// cubic: smooth along the ray), and the offset's rate per unit of fin weight w.
+vec3 fishRayOffset( int ray, float s, out vec3 slope ) {
+  vec3 p1 = uFinRays[ ray * 3 ].xyz;
+  vec3 p2 = uFinRays[ ray * 3 + 1 ].xyz;
+  vec3 p3 = uFinRays[ ray * 3 + 2 ].xyz;
+  float l1 = 0.5 * s * ( s - 2.0 ) * ( s - 3.0 );
+  float l2 = -0.5 * s * ( s - 1.0 ) * ( s - 3.0 );
+  float l3 = s * ( s - 1.0 ) * ( s - 2.0 ) / 6.0;
+  float d1 = 0.5 * ( ( 3.0 * s - 10.0 ) * s + 6.0 );
+  float d2 = -0.5 * ( ( 3.0 * s - 8.0 ) * s + 3.0 );
+  float d3 = ( ( 3.0 * s - 6.0 ) * s + 2.0 ) / 6.0;
+  slope = 3.0 * ( d1 * p1 + d2 * p2 + d3 * p3 );
+  return l1 * p1 + l2 * p2 + l3 * p3;
+}
+
+// The fin physics (fin-physics.ts): blends the two control rays either side of the vertex.
+// Roots stay put (no offset at w = 0); the normal tilts by the offset's slope off the membrane.
+void fishFinPhysics( inout vec3 p, inout vec3 n, float w ) {
+  if ( aFinRay.y < 0.0 ) return;
+  float i = min( floor( aFinRay.x ), aFinRay.y - 1.0 );
+  float t = clamp( aFinRay.x - i, 0.0, 1.0 );
+  float s = 3.0 * clamp( w, 0.0, 1.0 );
+  vec3 slopeA;
+  vec3 slopeB;
+  vec3 a = fishRayOffset( int( i ), s, slopeA );
+  vec3 b = fishRayOffset( int( i ) + 1, s, slopeB );
+  vec3 offset = mix( a, b, t );
+  vec3 heightSlope = dot( n, mix( slopeA, slopeB, t ) ) * aFinSlope
+    + dot( n, b - a ) * aFinRay.z * aAlongSlope;
+  // A swung-out fin turns its sheen, but never so far that a strip of it goes dark.
+  heightSlope *= min( 1.0, FISH_MAX_TILT / max( length( heightSlope ), 1e-4 ) );
+  p += offset;
+  n = normalize( n - heightSlope );
+}
 
 // Point (model x, z) and heading of the spine at body coordinate u; finMix blends toward the
 // delayed fin spine. Past either end the spine carries straight on along its last heading.
@@ -81,8 +216,8 @@ void fishSpineAt( float u, float finMix, out vec2 point, out float angle ) {
   point += vec2( -cos( angle ), sin( angle ) ) * beyond;
 }
 
-// aFin = ( distance from the fin base 0-1, part kind, side -1/+1 ). Kinds as FinKind in
-// model.ts; the gill parts (4, 5) ride with the body like kind 0.
+// aFin = ( distance from the fin base 0-1, part kind, side -1/+1, position along the rim 0-1 ).
+// Kinds as FinKind in model.ts; the gill parts (4, 5) ride with the body like kind 0.
 void fishDeform( inout vec3 p, inout vec3 n ) {
   float w = aFin.x;
   float kind = aFin.y;
@@ -98,9 +233,13 @@ void fishDeform( inout vec3 p, inout vec3 n ) {
     p = hinge + vec3( cs * r.x - ss * r.z, r.y, ss * r.x + cs * r.z );
     n = vec3( cs * n.x - ss * n.z, n.y, ss * n.x + cs * n.z );
   } else if ( fin ) {
-    float fold = uFold * w;
+    // Each long fin slowly opens and closes on its own: top and bottom, front and back differ.
+    float breath = uFinBreath * sin( uFinDrift.z + 2.0 * aFin.w + 1.7 * sign( p.y ) );
+    float fold = clamp( uFold + breath, 0.0, 1.0 ) * w;
     p.y *= 1.0 - FISH_FOLD_Y * fold;
     p.x -= FISH_FOLD_X * fold;
+    fishFinMotion( p, n, w, aFin.w );
+    fishFinPhysics( p, n, w );
   }
   vec2 spine;
   float angle;
@@ -109,6 +248,11 @@ void fishDeform( inout vec3 p, inout vec3 n ) {
   float s = sin( angle );
   // Rotate the cross-section with the spine (a yaw about +y), so the body never stretches.
   p = vec3( spine.x + p.z * s, p.y, spine.y + p.z * c );
+  if ( fin ) {
+    float ease = max( position.x, FISH_HEAD_PLANE - FISH_HEAD_PLANE_SOFT );
+    float over = max( p.x - ease, 0.0 );
+    p.x = min( p.x, ease ) + FISH_HEAD_PLANE_SOFT * ( 1.0 - exp( -over / FISH_HEAD_PLANE_SOFT ) );
+  }
   n = vec3( c * n.x + s * n.z, n.y, -s * n.x + c * n.z );
 }
 `;
