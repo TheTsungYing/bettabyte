@@ -79,7 +79,8 @@ BettaByte（數位鬥魚）：在 Lively Wallpaper 中執行的 Three.js 動態�
   - scope：`sim`、`render`、`platform`、`debug`、`docs`、`build`
 - commit 訊息只寫變更內容，不加 `Co-Authored-By` 或任何 AI 署名。
 - 分支名稱用英文；上 GitHub 之後，PR 以 squash merge 合併。
-- 完成 roadmap 的第 N 階段時，打 tag `v0.N.0`，並把 `CHANGELOG.md` 的 `[Unreleased]` 歸到該版本。
+- 遠端是 GitHub 的 private repo `origin`（`TheTsungYing/bettabyte`）。合併到 main 或打 tag 之後，要把 main 和 tag 推上去，備份才不會落後。
+- 完成 roadmap 的第 N 階段時，要打 tag `v0.N.0`，把 `package.json` 的版本號改成同一號（`npm version 0.N.0 --no-git-tag-version`，打包檔名會跟著變），並把 `CHANGELOG.md` 的 `[Unreleased]` 歸到該版本。
 
 ## 文件慣例
 
