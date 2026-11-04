@@ -1,6 +1,6 @@
 # 擺設的模型也由 Blender 腳本產生，沉木當主景
 
-把 [ADR 0007](0007-fish-model-from-blender.md) 的做法延伸到擺設，並推翻[階段 5 計畫](../plans/plan_phase5.md#決策)的 Q12「不加沉木、石頭等新擺件」。
+把 [ADR 0007](0007-fish-model-from-blender.md) 的做法延伸到擺設，並推翻[階段 5 計畫](../plans/X-plan_phase5.md#決策)的 Q12「不加沉木、石頭等新擺件」。
 
 水草叢、吊床葉子和一塊沉木，改由 `scripts/blender/build_decor.py`（幾何、UV、匯出）和 `decor_textures.py`（用 numpy 畫的圖集）在 Blender 裡產生，匯出成 `assets/decor/decor.glb`。模型只有**零件**：幾種榕（Anubias）的葉片、沉木、匍匐在沉木上的根莖、吸盤。桌布執行時，`src/render/decor-layout.ts` 依 sim 的佈局把葉片擺到定位，再長出葉柄，把葉片接到根莖的葉痕或吸盤上（`decor.ts`、`decor-model.ts`）。規格見 [擺設模型規格](../decor-model-spec.md)。
 

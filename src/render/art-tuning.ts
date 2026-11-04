@@ -1,7 +1,7 @@
 /**
  * Live look of the phase 5 effects. The renderer reads it every frame; the `?debug` art panel
  * writes into it, so the owner can tune an effect while watching it. The defaults are the
- * owner's choices in docs/plans/plan_phase5.md; strengths are multipliers, 1 = as decided.
+ * owner's choices in docs/plans/X-plan_phase5.md; strengths are multipliers, 1 = as decided.
  */
 export interface ArtTuning {
   /** Secondary motion of the long fins: ripple, lag and overshoot. */

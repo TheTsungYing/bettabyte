@@ -38,5 +38,12 @@
 
 - **症狀**：在 worktree 裡執行 `npm run lint`，回報 "No files were processed in the specified paths"，exit code 1。
 - **原因**：worktree 的路徑在 `.claude/worktrees/<名稱>` 底下，`biome.json` 排除 `**/.claude` 的規則連整個 worktree 都排除了；加上 `--vcs-use-ignore-file=false` 也一樣。
-- **正確做法**：在 worktree 裡改用一份拿掉這條排除規則的設定副本：把 `biome.json` 複製到暫存資料夾，把 `"!**/.claude"` 改成 `"!**/.claude/*.json"`，再執行 `npx biome check --config-path <暫存資料夾> --vcs-use-ignore-file=false src scripts`。合併回主資料夾後，照常用 `npm run lint`。
-- **驗證**：`feat/fish-model` worktree，Biome 2.5.15（2026-10-21）；用設定副本檢查了 77 個檔案。
+- **正確做法**：在 worktree 裡先試 `npx biome check src scripts`，明確指定路徑通常就會檢查。還是回報沒有檔案時，改用一份拿掉這條排除規則的設定副本：把 `biome.json` 複製到暫存資料夾，把 `"!**/.claude"` 改成 `"!**/.claude/*.json"`，再執行 `npx biome check --config-path <暫存資料夾> --vcs-use-ignore-file=false src scripts`。合併回主資料夾後，照常用 `npm run lint`。
+- **驗證**：`feat/fish-model` worktree，Biome 2.5.15（2026-10-21）；用設定副本檢查了 77 個檔案。`feat/art-polish` worktree，同一版 Biome（2026-11-04）：`npx biome check src scripts` 直接檢查了 116 個檔案，故意弄壞格式時也會報錯。
+
+## 在 worktree 裡，`.claude/launch.json` 的 `vite` 開的是主資料夾
+
+- **症狀**：在 worktree 裡用預覽工具啟動 `vite`，畫面是 main 的舊樣子，看不到 worktree 的改動。
+- **原因**：預覽工具依 session 的專案根目錄執行 `launch.json` 的指令，不是依 worktree 的位置。
+- **正確做法**：在 worktree 裡用背景指令自己啟動 `npx vite --port <沒被占用的 port> --strictPort`，再用預覽工具的網址模式開那個 port。不要為此改 `launch.json`。
+- **驗證**：階段 5（2026-10-29）在 `feat/art-polish` worktree，`vite` 設定開出的畫面沒有焦散；改用 worktree 裡的 `npx vite --port 5176`，畫面有焦散。

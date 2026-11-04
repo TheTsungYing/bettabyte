@@ -4,13 +4,20 @@ English | [繁體中文](README.zh-TW.md)
 
 **BettaByte** (中文名：數位鬥魚) is an animated desktop wallpaper for Windows. It runs as a web wallpaper in [Lively Wallpaper](https://www.rocksdanister.com/lively/) and shows a 3D aquarium (Three.js / WebGL) with one autonomous betta fish. The fish has senses, moods and habits, and it slowly adapts to how you treat it. Realism comes from animation, natural motion and betta-specific habits, not from heavy machine learning: behaviour is built from interpretable mechanisms (utility scoring, needs and moods, steering behaviours), and "learning" is just trust, habituation, time-of-day and place memory.
 
+![The betta swimming in open water by day](docs/images/day.jpg)
+
+| Dusk | Night |
+| --- | --- |
+| ![At dusk the light turns warm gold and the fish settles among the leaves](docs/images/dusk.jpg) | ![At night the fish sleeps in the Anubias under faint blue moonlight](docs/images/night.jpg) |
+
 ## Status
 
-**Pre-alpha.** Only the project scaffold exists so far. Phase 0 (a technical spike) is next. Nothing described under Features is implemented yet.
+All six phases of the [roadmap](docs/roadmap.md) are done (`v0.5.0`): the fish swims, senses, decides, keeps betta habits and slowly learns how you treat it, in an aquarium with caustics, light shafts, drifting specks and an Anubias tied to driftwood.
 
-## Features (planned)
+## Features
 
-- Shader-driven swimming with burst-and-glide motion and flowing long fins
+- Shader-driven swimming with burst-and-glide motion, and long fins that trail, ripple and overshoot
+- Light from the surface: caustics on the sand, plants and fish, soft light shafts and drifting specks; warm gold at dawn and dusk, faint blue moonlight at night
 - Senses: a field of view with a rear blind spot, a lateral line (the fish is startled by fast mouse movement behind it), and a memory of where the cursor was last seen
 - Needs and moods: hunger, energy, fear, curiosity and trust, plus a day/night cycle and sleep
 - Betta habits: surfacing for air, resting on leaves, flaring at its reflection, building bubble nests, and a begging dance at feeding time
@@ -49,7 +56,9 @@ Without it the fish still learns, but only until the wallpaper restarts. Its inb
 
 ### Updating without losing your fish
 
-Lively keeps a wallpaper's data with the folder it is installed in. Importing a new zip creates a new folder, which means a new fish with no memory. To update, copy the new build (`dist/` plus `lively/*.json`) over the files in the existing wallpaper folder under `%LOCALAPPDATA%\Lively Wallpaper\Library\wallpapers\`, then apply the wallpaper again. If the settings changed (new entries in `LivelyProperties.json`), first delete the wallpaper's copy under `Library\SaveData\wpdata\` so Lively picks up the new file.
+Lively keeps a wallpaper's data with the folder it is installed in. Importing a new zip creates a new folder, which means a new fish with no memory. To update, copy the new build (`dist/` plus `lively/*.json` and `lively/thumbnail.jpg`) over the files in the existing wallpaper folder under `%LOCALAPPDATA%\Lively Wallpaper\Library\wallpapers\`, then apply the wallpaper again. If the settings changed (new entries in `LivelyProperties.json`), first delete the wallpaper's copy under `Library\SaveData\wpdata\` so Lively picks up the new file.
+
+The library card shows the bundled thumbnail. Avoid **Edit** on the card: it replaces the thumbnail with a screenshot of the moment.
 
 ## Scripts
 
