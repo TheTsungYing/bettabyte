@@ -11,6 +11,8 @@ const livelyDir = join(root, 'lively');
 const releaseDir = join(root, 'release');
 
 const LIVELY_FILES = ['LivelyInfo.json', 'LivelyProperties.json'];
+// Named by LivelyInfo.json's `Thumbnail`, relative to the wallpaper folder.
+const LIVELY_ASSETS = ['thumbnail.jpg'];
 const SKIP_FILES = new Set(['.gitkeep']);
 const STORED_EXTENSIONS = /\.(png|jpe?g|gif|webp|ktx2|glb|zip|mp4|webm|woff2?)$/i;
 
@@ -48,6 +50,10 @@ async function main() {
     const raw = await readFile(join(livelyDir, name), 'utf8');
     JSON.parse(raw);
     entries[name] = new TextEncoder().encode(raw);
+  }
+  for (const name of LIVELY_ASSETS) {
+    if (entries[name]) throw new Error(`dist/${name} would be overwritten by lively/${name}.`);
+    entries[name] = [await readFile(join(livelyDir, name)), { level: 0 }];
   }
 
   const zip = zipSync(entries, { level: 9 });

@@ -160,7 +160,14 @@
 ## zip 匯入需要 LivelyInfo.json 在根目錄
 
 - **原因**：Lively 的 `ZipExtract` 只認根目錄的 `LivelyInfo.json`。
-- **正確做法**：`scripts/package-lively.mjs` 會把 `dist/*` 和 `lively/*.json` 一起放到 zip 根目錄，請維持這個結構。
+- **正確做法**：`scripts/package-lively.mjs` 會把 `dist/*`、`lively/*.json` 和 `lively/thumbnail.jpg` 一起放到 zip 根目錄，請維持這個結構。
+
+## 桌布庫的縮圖要自己附上
+
+- **症狀**：桌布庫的卡片沒有預覽圖，或在卡片上按「Edit」之後，縮圖被換成一張當下的截圖。
+- **原因**：`LivelyInfo.json` 的 `Thumbnail` 是相對於桌布資料夾的路徑。zip 匯入和套用桌布都不會自己截圖，只有卡片的「Edit」會刪掉原本的縮圖、換成截圖。Lively 沒有縮圖快取。
+- **正確做法**：`lively/thumbnail.jpg` 是 16:9 的 768×432 JPEG，`LivelyInfo.json` 填 `"Thumbnail": "thumbnail.jpg"`。更新已安裝的桌布時，連同縮圖和 `LivelyInfo.json` 一起覆蓋，再關掉、重新打開 Lively 主視窗。不要在卡片上按「Edit」。縮圖檔不存在時，桌布照常載入。
+- **驗證**：階段 5 讀 v2.2.1.0 原始碼：`LivelyInfoModel.cs:13-14`、`WallpaperLibraryFactory.cs:67-75`、`LibraryViewModel.cs:556-570`。2026-11-04 覆蓋已安裝的資料夾，桌布庫卡片上的樣子由主人確認。
 
 ## 在 Lively 裡自動測試與除錯
 

@@ -4,6 +4,7 @@
   "Desc": "An AI-driven betta fish swimming on your desktop, rendered with Three.js.",
   "Author": "TsungYing",
   "License": "MIT",
+  "Thumbnail": "thumbnail.jpg",
   "Type": 1,
   "FileName": "index.html",
   "Arguments": "--pause-event true",
