@@ -111,6 +111,8 @@
   | 暫停（`app --play false`） | 0.09% | 254 MB | 0% |
 
   處理程序樹 RAM 是總和扣掉 `Lively` 和 `Lively.Watchdog`。GPU 處理程序 150–159 MB，渲染處理程序 50–61 MB，另一支 WebView2 子處理程序約 26 MB。「重新套用後」那次平均偏低但峰值相同，取樣開始時新處理程序的 GPU 計數器可能還沒跟上，不拿來判斷。RAM 比 Blender 魚模型那次的約 233 MB 多 17～38 MB，而且超過目標的時候畫面還在跑、暫停時也沒有明顯退回去，所以調淡光束或減少微粒這類只省 GPU 的退讓解決不了，要從貼圖和解碼後的圖片著手。
+- **正確做法**：貼圖上傳到 GPU 後就關掉解碼後的圖片（`src/render/texture-release.ts`），WebGL context 遺失時改成約 3 秒後重新載入頁面（`src/platform/context-loss.ts`），因為 three 已經沒有圖片可以重新上傳。之後新增模型貼圖時，也要交給 `releaseImageAfterUpload`，而且上傳後不能再設 `needsUpdate`。
+- **驗證**：同樣條件，暫停時（主螢幕上有最大化的視窗，Lively 暫停桌布）各量 30 秒三次，處理程序樹 RAM 約 240–241 MB，改之前暫停時是 254 MB。渲染處理程序從 53 MB 降到 30 MB，GPU 處理程序 151–159 MB 沒有變化。運作中的數字沒有量到，主人同意以暫停時的數字判斷。預覽裡用 `WEBGL_lose_context` 弄丟 context，約 3 秒後頁面重新載入，畫面恢復。
 
 ## GPU 用量主要看幀率和像素數，不看場景
 

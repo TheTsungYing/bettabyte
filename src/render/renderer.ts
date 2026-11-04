@@ -16,6 +16,7 @@ import { createNestView, type NestView } from './nest';
 import { createParticles, type Particles } from './particles';
 import { glassUnitsPerPixel, pointerToGlass } from './pointer-glass';
 import { createTank, type Tank } from './tank';
+import { releaseImageAfterUpload } from './texture-release';
 
 /** Upper bound on devicePixelRatio before renderScale is applied; fill rate dominates GPU cost (ADR 0004). */
 export const MAX_DEVICE_PIXEL_RATIO = 1;
@@ -105,6 +106,12 @@ export function createRenderer(
 ): Renderer {
   let renderScale = options.renderScale ?? 1;
   const art = options.art ?? createArtTuning();
+  for (const texture of [
+    ...Object.values(fishModel.textures),
+    ...Object.values(decorModel.textures),
+  ]) {
+    releaseImageAfterUpload(texture);
+  }
 
   const renderer = new THREE.WebGLRenderer({
     canvas,

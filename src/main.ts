@@ -8,6 +8,7 @@ import { watchPageEvents } from './debug/probe';
 import { frameRateFor, trackActivity } from './platform/activity';
 import { trackClicks } from './platform/clicks';
 import { createWallClock } from './platform/clock';
+import { reloadOnContextLoss } from './platform/context-loss';
 import { type PointerPosition, trackPointer } from './platform/input';
 import { DEFAULT_SETTINGS, installLivelyBridge, type Settings } from './platform/lively';
 import { createLoop, pauseWhenHidden } from './platform/loop';
@@ -243,6 +244,7 @@ function main(fishModel: FishModel, decorModel: DecorModel): void {
     });
   }
   pauseWhenHidden(loop, document);
+  reloadOnContextLoss(canvas, () => location.reload());
   window.addEventListener('resize', () => renderer.resize());
   loop.start();
 }
