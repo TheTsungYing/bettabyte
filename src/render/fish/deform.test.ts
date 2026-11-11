@@ -54,6 +54,15 @@ describe('injectFishDeform', () => {
     expect(physics).toBeLessThan(source.indexOf('fishSpineAt( FISH_PIVOT - p.x'));
   });
 
+  it('rows the pectoral fins as a wave through the fan, the two sides half a beat apart', () => {
+    const source = injectFishDeform(THREE.ShaderLib.physical.vertexShader, A);
+    const beat = source.slice(source.indexOf('float beat ='), source.indexOf('float stroke ='));
+    expect(beat).toContain('side * ( FISH_PEC_ALTERNATE');
+    expect(beat).toContain('FISH_PEC_RAY_LAG * aFin.w');
+    expect(beat).toContain('FISH_PEC_TIP_LAG * w');
+    expect(source).toContain(`#define FISH_PEC_ALTERNATE ${(Math.PI / 2).toFixed(5)}`);
+  });
+
   it('hooks the night pallor into the fragment shaders', () => {
     for (const lib of [THREE.ShaderLib.physical, THREE.ShaderLib.standard]) {
       const source = injectFishPallor(lib.fragmentShader);

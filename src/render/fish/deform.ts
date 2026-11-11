@@ -58,8 +58,25 @@ export function createFishUniforms(finRays: number): FishUniforms {
 
 const FOLD_Y = 0.35;
 const FOLD_X = 0.12;
-/** Pectoral flutter swing (rad) at full flutter. */
-const PEC_SWING = 0.55;
+/** Pectoral paddling: fore-and-aft swing (rad) at full flutter... */
+const PEC_SWING = 0.5;
+/** ...and the rise and fall (rad) a quarter beat ahead of it, so the rim rows round a loop. */
+const PEC_LIFT = 0.22;
+/**
+ * The stroke runs through the fan as a wave: the trailing ray is this far (rad) behind the
+ * leading one, and the rim this far behind the root, so the paddle cups the water and then
+ * feathers instead of swinging as a flat plate.
+ */
+const PEC_RAY_LAG = 1.7;
+const PEC_TIP_LAG = 1.2;
+/** Share of the second harmonic: the push back is quicker than the reach forward. */
+const PEC_SKEW = 0.25;
+/**
+ * The two fins row half a beat apart, as a hovering betta's do; the gap wanders by this much
+ * (rad) either way, slowly, so they never look geared together.
+ */
+const PEC_ALTERNATE = Math.PI / 2;
+const PEC_WANDER = 0.6;
 /**
  * The ripple's two waves, in waves per fin: root to rim, and along the whole rim. The first runs
  * out and back along the rim, the second, weaker one out and forward, so the pattern never
@@ -102,6 +119,12 @@ function declarations(params: FishDeformParams): string {
 #define FISH_PEC_Y ${glslFloat(hinge.y)}
 #define FISH_PEC_Z ${glslFloat(hinge.z)}
 #define FISH_PEC_SWING ${glslFloat(PEC_SWING)}
+#define FISH_PEC_LIFT ${glslFloat(PEC_LIFT)}
+#define FISH_PEC_RAY_LAG ${glslFloat(PEC_RAY_LAG)}
+#define FISH_PEC_TIP_LAG ${glslFloat(PEC_TIP_LAG)}
+#define FISH_PEC_SKEW ${glslFloat(PEC_SKEW)}
+#define FISH_PEC_ALTERNATE ${glslFloat(PEC_ALTERNATE)}
+#define FISH_PEC_WANDER ${glslFloat(PEC_WANDER)}
 #define FISH_RIPPLE_OUT_1 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_OUT[0])}
 #define FISH_RIPPLE_OUT_2 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_OUT[1])}
 #define FISH_RIPPLE_ALONG_1 ${glslFloat(Math.PI * 2 * RIPPLE_WAVES_ALONG[0])}
@@ -227,14 +250,23 @@ void fishDeform( inout vec3 p, inout vec3 n ) {
   float side = aFin.z;
   bool fin = kind > 0.5 && kind < 3.5;
   if ( kind > 1.5 && kind < 2.5 ) {
-    // Pectoral flutter: swing about a vertical hinge where the fin meets the body.
+    // Pectoral paddling, about the hinge where the fin meets the body: a fore-and-aft swing
+    // about the vertical, and a smaller rise and fall about the body's long axis.
     vec3 hinge = vec3( FISH_PEC_X, FISH_PEC_Y, FISH_PEC_Z * side );
-    float swing = side * uFinFlutter * FISH_PEC_SWING * sin( uFinPhase - 1.2 * w + 0.4 * side );
+    float beat = uFinPhase + side * ( FISH_PEC_ALTERNATE + FISH_PEC_WANDER * sin( uFinDrift.x ) )
+      - FISH_PEC_RAY_LAG * aFin.w - FISH_PEC_TIP_LAG * w;
+    float stroke = ( sin( beat ) + FISH_PEC_SKEW * sin( 2.0 * beat ) ) / ( 1.0 + FISH_PEC_SKEW );
+    float swing = side * uFinFlutter * FISH_PEC_SWING * stroke;
+    float lift = side * uFinFlutter * FISH_PEC_LIFT * cos( beat );
     float cs = cos( swing );
     float ss = sin( swing );
     vec3 r = p - hinge;
-    p = hinge + vec3( cs * r.x - ss * r.z, r.y, ss * r.x + cs * r.z );
+    r = vec3( cs * r.x - ss * r.z, r.y, ss * r.x + cs * r.z );
     n = vec3( cs * n.x - ss * n.z, n.y, ss * n.x + cs * n.z );
+    float cl = cos( lift );
+    float sl = sin( lift );
+    p = hinge + vec3( r.x, cl * r.y - sl * r.z, sl * r.y + cl * r.z );
+    n = vec3( n.x, cl * n.y - sl * n.z, sl * n.y + cl * n.z );
   } else if ( fin ) {
     // Each long fin slowly opens and closes on its own: top and bottom, front and back differ.
     float breath = uFinBreath * sin( uFinDrift.z + 2.0 * aFin.w + 1.7 * sign( p.y ) );
