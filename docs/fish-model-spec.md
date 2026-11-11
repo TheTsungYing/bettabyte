@@ -63,7 +63,7 @@ blender --background --factory-startup --python scripts/blender/build_betta.py -
 ## 材質與貼圖
 
 - 金屬度／粗糙度工作流程（Principled BSDF 匯出的 glTF 材質即可）。
-- 每張貼圖 1024 × 1024 以下，全部貼圖合計 6 張以下。
+- 每張貼圖 1024 × 1024 以下，全部貼圖合計 6 張以下。目前的模型底色和魚鰭是 1024，ORM 和法線是 512：`build_betta.py` 以 1024 繪製後縮小一半，圖集的區塊位置和底色一致。
 - 材質分三種，程式依名稱和貼圖讀取：
   - `betta.body`：魚身、眼睛、鰓蓋、鰓膜共用一張圖集。底色、法線，加上 ORM 貼圖：R 是虹彩遮罩（只有鱗片是 1），G 是粗糙度，B 是金屬度，和 three 的通道配置一致。
   - `betta.fin`：魚鰭的底色貼圖，alpha 放透明度，材質設成 Alpha Blend。貼圖橫向沿鰭條重複（Repeat），鰭根到鰭緣是縱向，程式會改成 Clamp。

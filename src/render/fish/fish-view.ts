@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp, lerp, smoothstep, TAU } from '../../sim/math';
 import type { WorldView } from '../../sim/world';
 import { type ArtTuning, createArtTuning } from '../art-tuning';
+import { releaseGeometryAfterUpload } from '../geometry-release';
 import { hermite } from '../interpolate';
 import { applyFishDeform, createFishUniforms, type FishDeformParams } from './deform';
 import {
@@ -216,6 +217,7 @@ export function createFishView(model: FishModel, options: FishViewOptions = {}):
     applyFishDeform(material, uniforms, deform, material === finMaterial);
   }
 
+  for (const geometry of [model.body, model.eyes, model.fins]) releaseGeometryAfterUpload(geometry);
   const body = new THREE.Mesh(model.body, [bodyMaterial, finRootMaterial]);
   const eyes = new THREE.Mesh(model.eyes, eyeMaterial);
   const fins = new THREE.Mesh(model.fins, finMaterial);

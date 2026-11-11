@@ -114,6 +114,15 @@
 - **正確做法**：貼圖上傳到 GPU 後就關掉解碼後的圖片（`src/render/texture-release.ts`），WebGL context 遺失時改成約 3 秒後重新載入頁面（`src/platform/context-loss.ts`），因為 three 已經沒有圖片可以重新上傳。之後新增模型貼圖時，也要交給 `releaseImageAfterUpload`，而且上傳後不能再設 `needsUpdate`。
 - **驗證**：同樣條件，暫停時（主螢幕上有最大化的視窗，Lively 暫停桌布）各量 30 秒三次，處理程序樹 RAM 約 240–241 MB，改之前暫停時是 254 MB。渲染處理程序從 53 MB 降到 30 MB，GPU 處理程序 151–159 MB 沒有變化。運作中的數字沒有量到，主人同意以暫停時的數字判斷。預覽裡用 `WEBGL_lose_context` 弄丟 context，約 3 秒後頁面重新載入，畫面恢復。
 
+### 階段 5 之後：降低記憶體用量（尚未在 Lively 量測）
+
+- **原因**：RAM 是唯一貼著目標的項目，三項改動都只動記憶體，不動畫面內容。
+- **正確做法**：
+  - 環境貼圖（PMREM）的面從預設的 256 px 降到 64 px（`src/render/tank.ts` 的 `ENVIRONMENT_SIZE`）。場景只是平滑漸層加一塊柔和高光。預設大小是 768×1024 的 RGBA16F，約 6.3 MB。
+  - 魚的 ORM 和法線貼圖從 1024 降到 512（`scripts/blender/build_betta.py` 的 `halved`）。兩張含 mipmap 從約 11 MB 降到約 2.8 MB；`betta.glb` 從 3.11 MB 降到 2.51 MB。
+  - 靜態幾何（魚、水草、吸盤、底砂）上傳後丟掉 CPU 端的頂點和索引陣列（`src/render/geometry-release.ts`）。和貼圖一樣，context 遺失時靠重新載入頁面復原，所以之後不能再讀或改這些幾何的屬性。
+- **驗證**：2026-11-11，瀏覽器預覽 1920×1080 目視確認，魚身和葉片的反光、鱗片質感看不出差別，畫面沒有缺東西。以上的節省都是依貼圖大小和頂點數估算，合計約 17–20 MB；桌布處理程序樹的實際數字還沒有用 `scripts/measure-lively.ps1` 重量。
+
 ## GPU 用量主要看幀率和像素數，不看場景
 
 - **症狀**：只有 12 個三角形，內顯 GPU 仍有 7%。

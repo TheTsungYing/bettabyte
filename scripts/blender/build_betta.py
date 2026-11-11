@@ -966,6 +966,19 @@ def texture_node(tree, img, x, y, extension="REPEAT"):
 FIN_SPECULAR = 0.25
 
 
+def halved(pixels):
+    """Half the size, each pixel the mean of the four it covers."""
+    rows, cols, channels = pixels.shape
+    return pixels.reshape(rows // 2, 2, cols // 2, 2, channels).mean(axis=(1, 3))
+
+
+def halved_normals(pixels):
+    """Like `halved`, with the averaged normals brought back to unit length."""
+    n = halved(pixels) * 2.0 - 1.0
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return n * 0.5 + 0.5
+
+
 def painted_materials(body_parts, fins, size=1024):
     """Metallic-roughness materials the glTF exporter maps one to one: the body atlas (colour,
     normal, roughness in G and metallic in B) for everything but the fins and the body's tail
@@ -973,6 +986,10 @@ def painted_materials(body_parts, fins, size=1024):
     geo = types.SimpleNamespace(**globals())
     fin = tex.fin_texture(size)
     color, normal, orm = tex.body_atlas(geo, size, fin)
+    # Roughness, metal and the scales' relief carry no detail the fish shows at wallpaper size
+    # (about 200 px long): at half the colour's size they save some 8 MB of GPU memory. Painted
+    # at full size and reduced, so the atlas regions stay where the colour map has them.
+    normal, orm = halved_normals(normal), halved(orm)
     mat, tree, bsdf = fresh_material("betta.body")
     # An atlas: clamped, so the belly seam never samples the far edge of the image.
     base = texture_node(tree, image("betta.body.color", color, "sRGB"), -700, 300, "EXTEND")

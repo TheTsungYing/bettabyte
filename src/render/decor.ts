@@ -7,6 +7,7 @@ import type { ArtTuning } from './art-tuning';
 import { createContactShadow } from './contact-shadow';
 import { type LeafPlacement, layoutDecor, placeRhizome, stemGeometry } from './decor-layout';
 import type { DecorModel } from './decor-model';
+import { releaseGeometryAfterUpload } from './geometry-release';
 import { replaceOnce } from './shader';
 
 /** The owner's sway (Q8): a leaf tip moves about 3% of the leaf's length. */
@@ -317,6 +318,8 @@ export function createDecorView(
     vertexColors: true,
   });
   applyPlantShader(plantMaterial, uniforms);
+  releaseGeometryAfterUpload(plantGeometry);
+  releaseGeometryAfterUpload(cupGeometry);
   const plant = new THREE.Mesh(plantGeometry, plantMaterial);
 
   const cupMaterial = new THREE.MeshStandardMaterial({

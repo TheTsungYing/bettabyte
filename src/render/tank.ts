@@ -5,6 +5,7 @@ import { createRng } from '../sim/rng';
 import type { TankBounds } from '../sim/world';
 import type { ArtTuning } from './art-tuning';
 import type { Caustics } from './caustics';
+import { releaseGeometryAfterUpload } from './geometry-release';
 import { type Lighting, type Rgb, TOP_LIGHT } from './lighting';
 import { grainPattern, toBytes } from './patterns';
 import { replaceOnce } from './shader';
@@ -16,6 +17,8 @@ const WATER_DEEP = 0x05141a;
 const AIR = 0x13222a;
 /** Rings on the surface: how many at once, how fast they spread (sim units/s) and how long they last. */
 const RIPPLES = 4;
+/** Face size (px) of the environment map the fish and leaves reflect. */
+const ENVIRONMENT_SIZE = 64;
 const RIPPLE_SPEED = 0.12;
 const RIPPLE_SEC = 1.6;
 /** The surface sheet reaches this many half-depths behind the centre. */
@@ -320,6 +323,7 @@ function createSand(
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.computeVertexNormals();
+  releaseGeometryAfterUpload(geometry);
   return new THREE.Mesh(geometry, createSandMaterial(caustics, sand));
 }
 
@@ -378,7 +382,9 @@ function createEnvironment(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarg
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), material);
   scene.add(sphere);
   const generator = new THREE.PMREMGenerator(renderer);
-  const target = generator.fromScene(scene, 0.02);
+  // The scene is a smooth gradient with one soft highlight: the default 256 px faces would
+  // hold about 6 MB of half-float texels for nothing a 64 px face does not show.
+  const target = generator.fromScene(scene, 0.02, 0.1, 100, { size: ENVIRONMENT_SIZE });
   generator.dispose();
   sphere.geometry.dispose();
   material.dispose();
