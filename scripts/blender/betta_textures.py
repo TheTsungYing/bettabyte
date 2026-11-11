@@ -621,12 +621,17 @@ def fin_texture(size=1024):
     tex[: rows.start, :] = tex[rows.start]
     painted[: rows.start] = True
 
-    # Pectorals: nearly clear, faintly blue.
+    # Pectorals: a thin, pale azure membrane with paler rays and a slightly denser rim. Clear
+    # enough to see the flank through, dense enough that the paddling shows at wallpaper size:
+    # a truly glassy pectoral, about 20 px long over a blue body, cannot be seen at all.
     rows, t = band_rows(FIN_BAND_PECTORAL, size, 3)
     xx, tt = np.meshgrid(x, t)
-    ray = ray_field(xx, tt, branch=False)
-    tex[rows, :, :3] = mix((0.20, 0.42, 0.85), (0.40, 0.62, 0.95), ray)
-    tex[rows, :, 3] = np.interp(tt, [0.0, 0.1, 1.0], [0.22, 0.10, 0.06]) + 0.12 * ray
+    ray = ray_field(xx, tt, branch=False, widen=3.5)
+    rim = smoothstep(0.82, 1.0, tt)
+    membrane = mix((0.26, 0.52, 0.95), (0.50, 0.74, 1.0), rim)
+    tex[rows, :, :3] = mix(membrane, (0.66, 0.86, 1.0), ray)
+    alpha = np.interp(tt, [0.0, 0.12, 1.0], [0.55, 0.32, 0.26]) + 0.22 * rim
+    tex[rows, :, 3] = alpha + (0.8 - alpha) * ray
     painted[rows] = True
 
     tex[..., :3] = dilate(tex[..., :3], painted)
