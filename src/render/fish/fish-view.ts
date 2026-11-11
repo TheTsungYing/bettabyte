@@ -104,6 +104,8 @@ const SLUMP_FOLD = 0.7;
  * are held a little closed, at about 85% of their full height.
  */
 const REST_FOLD = 0.43;
+/** Share of a light from behind that shines through the fin membranes, at `fins.glow` 1. */
+const FIN_GLOW = 0.6;
 
 interface Eased {
   value: number;
@@ -163,6 +165,9 @@ export function createFishView(model: FishModel, options: FishViewOptions = {}):
   const bodyMaterial = new THREE.MeshPhysicalMaterial({
     map: bodyColor,
     normalMap: bodyNormal,
+    // Tangent-space normals with no tangents: GLTFLoader flips their y for such models, and a
+    // material made here must too, or the scales dent in instead of standing out.
+    normalScale: new THREE.Vector2(1, -1),
     roughness: 1,
     roughnessMap: bodySurface,
     metalness: 1,
@@ -207,7 +212,9 @@ export function createFishView(model: FishModel, options: FishViewOptions = {}):
     pectoralHinge: model.pectoralHinge,
     finRays: model.finRays.rays,
   };
-  for (const material of materials) applyFishDeform(material, uniforms, deform);
+  for (const material of materials) {
+    applyFishDeform(material, uniforms, deform, material === finMaterial);
+  }
 
   const body = new THREE.Mesh(model.body, [bodyMaterial, finRootMaterial]);
   const eyes = new THREE.Mesh(model.eyes, eyeMaterial);
@@ -379,6 +386,7 @@ export function createFishView(model: FishModel, options: FishViewOptions = {}):
       uniforms.uFold.value = lerp(REST_FOLD, 1, fold);
       const pallor = lerp(pose0.pallor, pose.pallor, a);
       uniforms.uPallor.value = pallor;
+      uniforms.uFinGlow.value = FIN_GLOW * fins.glow;
 
       const fast = smoothstep(RIPPLE_CALM_SPEED, RIPPLE_FAST_SPEED, flowSpeed);
       const ripple = fins.enabled

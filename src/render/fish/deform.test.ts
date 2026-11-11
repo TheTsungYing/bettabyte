@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { type FishDeformParams, injectFishDeform, injectFishPallor } from './deform';
+import {
+  type FishDeformParams,
+  injectFinBacklight,
+  injectFishDeform,
+  injectFishPallor,
+} from './deform';
 
 const A: FishDeformParams = {
   pivot: 0.4,
@@ -55,6 +60,17 @@ describe('injectFishDeform', () => {
       expect(source).toContain('uniform float uPallor;');
       expect(source.indexOf('fishPale')).toBeGreaterThan(source.indexOf('#include <map_fragment>'));
     }
+  });
+
+  it('hooks the light through the fins into the physical fragment shader, after the pallor', () => {
+    const source = injectFinBacklight(injectFishPallor(THREE.ShaderLib.physical.fragmentShader));
+    expect(source).toContain('uniform float uFinGlow;');
+    expect(source.indexOf('finGlow *')).toBeGreaterThan(
+      source.indexOf('#include <lights_fragment_begin>'),
+    );
+    // The names the glow relies on inside three's lighting code.
+    expect(THREE.ShaderChunk.lights_fragment_begin).toContain('geometryNormal');
+    expect(THREE.ShaderChunk.lights_fragment_begin).toContain('directionalLights[ i ]');
   });
 
   it('fails loudly if three renames the chunks it relies on', () => {

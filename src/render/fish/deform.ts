@@ -36,6 +36,8 @@ export interface FishUniforms {
   uFinRays: { value: Float32Array };
   /** 0-1: night pallor of a sleeping betta (washed-out colour). */
   uPallor: { value: number };
+  /** Share of a light from behind that shines through the fin membranes. */
+  uFinGlow: { value: number };
 }
 
 export function createFishUniforms(finRays: number): FishUniforms {
@@ -50,6 +52,7 @@ export function createFishUniforms(finRays: number): FishUniforms {
     uFinBreath: { value: 0 },
     uFinRays: { value: new Float32Array(Math.max(finRays, 1) * RAY_FREE_NODES * 4) },
     uPallor: { value: 0 },
+    uFinGlow: { value: 0 },
   };
 }
 
@@ -300,17 +303,53 @@ uniform float uPallor;`,
   );
 }
 
-/** Makes `material` swim: shared uniforms, injected vertex code. */
+/**
+ * Light shining through a fin from behind: each directional light also lights the side facing
+ * away from it. A membrane seen against the light glows; with plain shading its lit side faces
+ * away from the camera and it only shows a grazing glint. The rays are darker in the map, so
+ * they stay darker in the glow. Same stand-in for transmission as the leaves (decor.ts).
+ */
+export function injectFinBacklight(fragmentShader: string): string {
+  const source = replaceOnce(
+    fragmentShader,
+    '#include <common>',
+    '#include <common>\nuniform float uFinGlow;',
+  );
+  return replaceOnce(
+    source,
+    '#include <lights_fragment_begin>',
+    /* glsl */ `#include <lights_fragment_begin>
+#if NUM_DIR_LIGHTS > 0
+{
+  // A Lambert lobe like directDiffuse's own (1/pi).
+  vec3 finGlow = uFinGlow * RECIPROCAL_PI * diffuseColor.rgb;
+  #pragma unroll_loop_start
+  for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+    reflectedLight.directDiffuse += finGlow * directionalLights[ i ].color * saturate( - dot( geometryNormal, directionalLights[ i ].direction ) );
+  }
+  #pragma unroll_loop_end
+}
+#endif`,
+  );
+}
+
+/**
+ * Makes `material` swim: shared uniforms, injected vertex code. `membrane` marks the fins' thin
+ * material, which also lets light through from behind.
+ */
 export function applyFishDeform(
   material: THREE.Material,
   uniforms: FishUniforms,
   params: FishDeformParams,
+  membrane = false,
 ): void {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = injectFishDeform(shader.vertexShader, params);
     shader.fragmentShader = injectFishPallor(shader.fragmentShader);
+    if (membrane) shader.fragmentShader = injectFinBacklight(shader.fragmentShader);
   };
-  // Every fish material injects the same code, so one cache key is enough.
-  material.customProgramCacheKey = () => 'bettabyte-fish-deform';
+  // Every fish material of a kind injects the same code, so one cache key per kind is enough.
+  material.customProgramCacheKey = () =>
+    membrane ? 'bettabyte-fish-membrane' : 'bettabyte-fish-deform';
 }

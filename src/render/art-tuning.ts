@@ -4,7 +4,7 @@
  * owner's choices in docs/plans/X-plan_phase5.md; strengths are multipliers, 1 = as decided.
  */
 export interface ArtTuning {
-  /** Secondary motion of the long fins: ripple, lag and overshoot. */
+  /** The long fins: their secondary motion (ripple, lag, overshoot) and how they take light. */
   fins: {
     enabled: boolean;
     /** Ripple across the membrane. */
@@ -14,6 +14,8 @@ export interface ArtTuning {
     /** The overshoot spring after a hard stop or turn: natural frequency (Hz) and damping ratio. */
     springHz: number;
     springDamping: number;
+    /** Light shining through the membranes from behind. */
+    glow: number;
   };
   /** Light patterns from the rippling surface, on the sand, plants and the fish's back. */
   caustics: {
@@ -47,7 +49,7 @@ export interface ArtTuning {
 }
 
 export const DEFAULT_ART_TUNING: Readonly<ArtTuning> = Object.freeze({
-  fins: { enabled: true, ripple: 1, lagSec: 0.25, springHz: 1.5, springDamping: 0.35 },
+  fins: { enabled: true, ripple: 1, lagSec: 0.25, springHz: 1.5, springDamping: 0.35, glow: 1 },
   caustics: { enabled: true, strength: 1, scale: 4, speed: 1 },
   sand: { grain: 1 },
   shafts: { enabled: true, strength: 1 },

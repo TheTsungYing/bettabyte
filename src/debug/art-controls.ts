@@ -63,6 +63,7 @@ export const ART_CONTROLS: readonly ArtControlSpec[] = [
   slider('lag s', 'fins', 'lagSec', 0, 0.6, 0.01),
   slider('spring Hz', 'fins', 'springHz', 0.5, 4, 0.05),
   slider('damping', 'fins', 'springDamping', 0.1, 1, 0.01),
+  slider('glow', 'fins', 'glow', 0, 3, 0.05),
   toggle('caustics', 'caustics'),
   slider('strength', 'caustics', 'strength', 0, 3, 0.05),
   slider('scale', 'caustics', 'scale', 1, 10, 0.1),

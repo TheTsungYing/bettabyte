@@ -62,5 +62,5 @@
 
 - **症狀**：擺設的葉脈在 Blender 預覽是凹下去的，到了桌布變成凸起，高光裡側脈的明暗方向也跟著相反。
 - **原因**：glTF 的貼圖 `flipY` 是 false，UV 的 v 軸和 three 預設的方向相反。模型沒有切線屬性時，`GLTFLoader` 會在它自己建立的材質上把 `normalScale.y` 乘以 −1，把方向補回來。如果只拿模型裡的貼圖，自己 `new MeshStandardMaterial`，就少了這一步。
-- **正確做法**：自己建材質時設 `normalScale: new THREE.Vector2(1, -1)`，見 `src/render/decor.ts` 的 `createDecorView`。魚的材質（`src/render/fish/fish-view.ts`）也是自己建的，目前還沒加，要等魚的外觀重新驗收時一起確認。
+- **正確做法**：自己建材質時設 `normalScale: new THREE.Vector2(1, -1)`，見 `src/render/decor.ts` 的 `createDecorView`。魚身的材質（`src/render/fish/fish-view.ts`）也是自己建的，2026-11-11 補上同樣的設定；鱗片在桌布上太小，沒有拿 Blender 算圖比對過凹凸方向。
 - **驗證**：three r186，2026-10-29。擺設的材質審查拿 Blender 算圖和桌布截圖比對凹凸方向，加上這個設定之後，桌布裡的葉脈也是凹的。
