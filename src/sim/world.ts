@@ -15,7 +15,7 @@ import { clamp } from './math';
 import { catchUpMemory, cellAt, markPlace, recordFeeding, resetMemory } from './memory';
 import { catchUpMind } from './mind';
 import { createNest, type Nest, resetNest, stepNest } from './nest';
-import { forgetLastKnown, type PointerStimulus } from './perception';
+import { catchUpPerception, type PointerStimulus } from './perception';
 import { createRng, type Rng } from './rng';
 import { type Temperament, temperamentFromSeed } from './temperament';
 import {
@@ -217,7 +217,7 @@ export function catchUp(world: World, gapSec: number): void {
   catchUpMind(fish.mind, gapSec, world.mindTuning, world.temperament);
   catchUpMemory(fish.memory, gapSec);
   stepNest(world.nest, gapSec);
-  forgetLastKnown(fish.perception);
+  catchUpPerception(fish.perception, gapSec);
   clearFood(world.food);
   world.lastGapSec = gapSec;
 }

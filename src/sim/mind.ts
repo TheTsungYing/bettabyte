@@ -98,7 +98,9 @@ export function catchUpMind(
   mind.fear = 0;
   mind.curiosity = 0.3;
   mind.novelty = 1;
-  mind.sinceRest += gapSec;
+  // Rested means the next lie-down is a full interval away; counting the gap as time spent
+  // awake would send the fish straight to a leaf every time the owner comes back to the desktop.
+  mind.sinceRest = 0;
   mind.awokenSec = LONG_AGO;
   mind.tapPressure = 0;
 }

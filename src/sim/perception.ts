@@ -135,6 +135,18 @@ export function forgetLastKnown(perception: Perception): void {
 }
 
 /**
+ * The sim did not run for `gapSec` (the wallpaper was paused): nobody was at the glass for that
+ * long, so an owner who shows up afterwards has been away, however briefly the pointer was gone
+ * in sim time.
+ */
+export function catchUpPerception(perception: Perception, gapSec: number): void {
+  forgetLastKnown(perception);
+  perception.present = false;
+  perception.stillSec = Math.min(perception.stillSec + gapSec, LONG_AGO);
+  perception.absentSec = Math.min(perception.absentSec + gapSec, LONG_AGO);
+}
+
+/**
  * Updates what the fish senses of the pointer, from where its body is right now. A sleeping
  * fish keeps track of the pointer's speed (so waking does not read old motion as a flick) but
  * notices nothing.
@@ -150,6 +162,7 @@ export function stepPerception(
   asleep = false,
 ): void {
   p.tapped = false;
+  p.tapDistance = FAR;
   p.tapAlarm = 0;
   p.glanceSec = Math.max(p.glanceSec - dtSec, 0);
   const bl = tuning.bodyLength;

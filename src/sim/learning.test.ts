@@ -280,6 +280,68 @@ describe('greeting', () => {
     expect(greeted).toBe(true);
     expect(closest).toBeLessThan(1.5);
   });
+
+  it('greets an owner who comes back to the desktop after the wallpaper was paused', () => {
+    const world = fish(19);
+    world.fish.memory.trust = 0.9;
+    place(world, -1, -0.3, -0.3, 0);
+    const pointer = gentlePointer(world, 0.5, 0.2);
+    // The pointer is on the glass right up to the pause, so in sim time it was never away.
+    run(world, 2 * 60, pointer);
+    expect(world.fish.memory.greetSec).toBe(0);
+
+    let clock = world.clockSec + HOUR;
+    let greeted = false;
+    run(world, 5, (t) => {
+      clock += DT;
+      if (world.fish.memory.greetSec > 0) greeted = true;
+      return { ...pointer(t), clockSec: clock };
+    });
+    expect(world.lastGapSec).toBeGreaterThan(0.9 * HOUR);
+    expect(greeted).toBe(true);
+  });
+});
+
+describe('after the wallpaper was paused', () => {
+  it('does not head straight for a lie-down that fell due while nothing ran', () => {
+    let rested = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const world = fish(seed);
+      run(world, 10);
+      world.fish.mind.sinceRest = world.fish.mind.restDue;
+      let clock = world.clockSec + HOUR;
+      let lay = false;
+      // A minute is too short to tire from swimming; before the fix every fish lay down in 3 s.
+      run(world, 60, () => {
+        clock += DT;
+        if (world.fish.behavior.name === 'rest') lay = true;
+        return { ...NO_POINTER, clockSec: clock };
+      });
+      if (lay) rested += 1;
+    }
+    expect(rested).toBe(0);
+  });
+});
+
+describe('a tap far away', () => {
+  it('frightens no more for an earlier tap right beside the fish', () => {
+    const world = fish(3);
+    const tapAt = (x: number): SimInput => ({
+      ...NO_POINTER,
+      clicks: [vec3(x, 0, world.bounds.halfDepth)],
+    });
+    place(world, -1.4, 0, 0.3, Math.PI / 2);
+    stepWorld(world, DT, tapAt(-1.4));
+    expect(world.fish.mind.fear).toBeGreaterThan(0.1);
+
+    run(world, 5 * 60);
+    place(world, -1.4, 0, 0.3, Math.PI / 2);
+    const before = world.fish.mind.fear;
+    // Over 9 body lengths off: beyond the reach where a tap adds any fear.
+    stepWorld(world, DT, tapAt(1.4));
+    expect(world.fish.perception.tapDistance).toBeGreaterThan(9);
+    expect(world.fish.mind.fear).toBeLessThanOrEqual(before);
+  });
 });
 
 describe('a fresh fish', () => {
