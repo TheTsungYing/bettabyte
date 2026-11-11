@@ -29,7 +29,7 @@ import {
   stepSleep,
   stepSurface,
 } from './habits';
-import { forwardOf } from './locomotion';
+import { forwardOf, speedOf } from './locomotion';
 import { clamp, lerp, smoothstep, wrapAngle } from './math';
 import { byTrust, cellAt, type Memory, mealDue, noveltyOf, shyness, tameness } from './memory';
 import { forgetLastKnown, noticeGlance } from './perception';
@@ -160,7 +160,9 @@ export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): numbe
       const hungry = 0.3 * smoothstep(0.5, 0.95, mind.hunger) * c.activity;
       // Around the usual mealtime the fish waits up by the surface, hungry or not.
       const waiting = 0.7 * mealDue(m, ctx.clockSec);
-      return clamp(Math.max(hungry, waiting) * calm * (1 - mind.sleepiness), 0, 1);
+      // Just fed: there may be more where that came from, full or not.
+      const lingering = 0.75 * mind.foodSearch;
+      return clamp(Math.max(hungry, waiting, lingering) * calm * (1 - mind.sleepiness), 0, 1);
     }
     case 'sleep':
       return 0.95 * smoothstep(0.55, 0.85, mind.sleepiness) * breath;
@@ -467,6 +469,22 @@ const LANE_HOVER_YAW = 43.1;
 const LANE_SEARCH_YAW = 59.7;
 const HOVER_DRIFT_RATE = 0.08;
 const HOVER_DRIFT_YAW = 0.25;
+const LANE_HOVER_X = 71.9;
+const LANE_HOVER_Y = 83.3;
+const LANE_HOVER_Z = 97.1;
+const LANE_HOVER_NOD = 113.7;
+/** Hovering, the body wanders this far (BL) sideways and up or down from where it stopped... */
+const HOVER_SWAY = 0.12;
+const HOVER_SINK = 0.18;
+/** ...the nose rocks this far (rad), all at this pace (noise features per second)... */
+const HOVER_NOD = 0.1;
+const HOVER_SWAY_RATE = 0.16;
+/** ...easing in over this long, once the fish is slower than this (BL/s). */
+const HOVER_SWAY_EASE_SEC = 2;
+const HOVER_STILL_SPEED = 0.15;
+/** How firmly it holds its wandering place (per second), and the room (BL) it keeps from decor. */
+const HOVER_PULL = 0.6;
+const HOVER_CLEAR = 0.5;
 /** A dash starts once the fish points this close (rad) to where it is going. */
 const DASH_AIM = 0.3;
 /** Burst length of a startle, in tail beats. */
@@ -552,11 +570,31 @@ export function stepBehavior(
       if (distance < tuning.arriveRadius || state.elapsed >= state.timeout) state.done = true;
       break;
     }
-    case 'hover':
+    case 'hover': {
       heading.yaw = state.yaw + noise(timeSec * HOVER_DRIFT_RATE, LANE_HOVER_YAW) * HOVER_DRIFT_YAW;
-      heading.pitch = state.pitch;
+      const t = timeSec * HOVER_SWAY_RATE;
+      heading.pitch = state.pitch + noise(t, LANE_HOVER_NOD) * HOVER_NOD;
+      if (speedOf(body) > HOVER_STILL_SPEED * bl) {
+        // Still coasting in: the place it holds is wherever it comes to a stop.
+        copyVec3(state.target, body.position);
+        state.stageStart = state.elapsed;
+      } else {
+        // Long fins weigh on a betta: holding still, it sinks and drifts a little and paddles
+        // back, never quite fixed in the water.
+        const reach = smoothstep(0, HOVER_SWAY_EASE_SEC, state.elapsed - state.stageStart) * bl;
+        setVec3(
+          drive.anchor,
+          state.target.x + noise(t, LANE_HOVER_X) * HOVER_SWAY * reach,
+          state.target.y + noise(t, LANE_HOVER_Y) * HOVER_SINK * reach,
+          state.target.z + noise(t, LANE_HOVER_Z) * HOVER_SWAY * reach,
+        );
+        if (!nearObstacle(ctx.decor, drive.anchor, HOVER_CLEAR * bl)) {
+          drive.anchorPull = HOVER_PULL;
+        }
+      }
       if (state.elapsed >= state.timeout) state.done = true;
       break;
+    }
     case 'look': {
       heading.yaw = state.yaw;
       heading.pitch = state.pitch;

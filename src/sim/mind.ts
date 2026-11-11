@@ -31,7 +31,12 @@ export interface Mind {
   sleepSpot: number;
   /** Recent glass taps, decaying; a run of them sends the fish into hiding. */
   tapPressure: number;
+  /** Mood: 1 on swallowing a pellet, gone within a minute; it keeps looking where the food was. */
+  foodSearch: number;
 }
+
+/** How long (s) a fish goes on looking for more after its last pellet. */
+const FOOD_SEARCH_SEC = 50;
 
 /** Stand-in for "long ago": finite, so state survives a JSON round trip. */
 const LONG_AGO = 1e9;
@@ -52,6 +57,7 @@ export function createMind(): Mind {
     awokenSec: LONG_AGO,
     sleepSpot: -1,
     tapPressure: 0,
+    foodSearch: 0,
   };
 }
 
@@ -63,6 +69,7 @@ export function hungerRateFor(mt: Readonly<MindTuning>, t: Readonly<Temperament>
 /** A fish eats a pellet: hunger drops by a pellet's worth (`pelletSatiety` fills in 5-6). */
 export function eatPellet(mind: Mind, mt: Readonly<MindTuning>, t: Readonly<Temperament>): void {
   mind.hunger = clamp(mind.hunger - (mt.pelletSatiety * 5.5) / pelletsToFill(t), 0, 1);
+  mind.foodSearch = 1;
 }
 
 /** A gulp of air at the surface; the next breath's pace varies by +-20%. */
@@ -103,6 +110,7 @@ export function catchUpMind(
   mind.sinceRest = 0;
   mind.awokenSec = LONG_AGO;
   mind.tapPressure = 0;
+  mind.foodSearch = 0;
 }
 
 /** Bold fish fear less: x1.4 at boldness 0, x1 at 0.5, x0.6 at 1. */
@@ -168,6 +176,7 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   // reset when the rest ends (`finishRest`), and by a night's sleep.
   mind.sinceRest = input.asleep ? 0 : mind.sinceRest + dtSec;
   mind.tapPressure *= 0.5 ** (dtSec / mt.tapPressureHalfLife);
+  mind.foodSearch = Math.max(mind.foodSearch - dtSec / FOOD_SEARCH_SEC, 0);
 
   mind.fear *= 0.5 ** (dtSec / mt.fearHalfLife);
   const rough = p.roughness * mt.roughFear * fearScale(t) * input.roughFearScale;

@@ -426,8 +426,19 @@ export function startForage(state: BehaviorState, ctx: BehaviorContext): void {
   // Waiting for a meal: up by the surface where food usually lands, not picking at the sand.
   state.peck = !waiting && rng() < 0.3;
   const usual = waiting ? usualFeedingCell(ctx) : -1;
+  // Just fed: it casts about near where it ate rather than patrolling the whole glass.
+  const lingering = !waiting && ctx.mind.foodSearch > 0;
+  if (lingering) state.peck = false;
   for (let attempt = 0; attempt < 4; attempt++) {
-    if (usual >= 0) {
+    if (lingering) {
+      setVec3(
+        state.target,
+        body.position.x + (rng() * 2 - 1) * SEARCH_REACH * bl,
+        body.position.y + (rng() * 2 - 1) * SEARCH_RISE * bl,
+        body.position.z + (rng() * 2 - 1) * SEARCH_REACH * bl,
+      );
+      clampToComfort(state.target, bounds, tuning);
+    } else if (usual >= 0) {
       setVec3(
         state.target,
         clamp(cellCentre(usual, bounds).x + (rng() * 2 - 1) * bl, -limitX, limitX),
@@ -453,10 +464,13 @@ export function startForage(state: BehaviorState, ctx: BehaviorContext): void {
     }
     if (!nearObstacle(decor, state.target, 0.8 * bl)) break;
   }
-  state.speed = 0.7;
+  state.speed = lingering ? 0.5 : 0.7;
   state.timeout = 20;
 }
 
+/** Looking for more after a meal: each cast goes this far (BL) across and up or down. */
+const SEARCH_REACH = 1.8;
+const SEARCH_RISE = 0.5;
 const PECK_SEC = 1.5;
 
 export function stepForage(state: BehaviorState, ctx: BehaviorContext, drive: Drive): void {

@@ -204,6 +204,38 @@ describe('feeding', () => {
     }
   });
 
+  it('keeps looking near where it ate for a while after the last pellet', () => {
+    let searched = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const world = createWorld(seed);
+      run(world, 3);
+      place(world, 0, 0.2, 0.1, 0);
+      world.fish.mind.hunger = 1;
+      stepWorld(world, DT, feedAt(world, 0.3));
+      for (let i = 0; i < 900 && world.food.count > 0; i++) stepWorld(world, DT, NO_POINTER);
+      expect(world.food.count).toBe(0);
+      expect(world.fish.mind.foodSearch).toBeGreaterThan(0.9);
+
+      const ate = { ...world.fish.body.position };
+      let foraging = 0;
+      let farthest = 0;
+      for (let i = 0; i < 400; i++) {
+        stepWorld(world, DT, NO_POINTER);
+        const p = world.fish.body.position;
+        if (world.fish.behavior.name !== 'forage') continue;
+        foraging += 1;
+        farthest = Math.max(farthest, Math.hypot(p.x - ate.x, p.y - ate.y, p.z - ate.z));
+      }
+      // Without the urge to look for more, a fed fish does not forage at all here.
+      if (foraging >= 80) searched += 1;
+      expect(farthest / world.tuning.bodyLength).toBeLessThan(5);
+      // A minute on it has given up.
+      run(world, 30);
+      expect(world.fish.mind.foodSearch).toBe(0);
+    }
+    expect(searched).toBeGreaterThanOrEqual(6);
+  });
+
   it('never holds more than a few pinches, however often the owner clicks', () => {
     const world = createWorld(1);
     for (let i = 0; i < 10; i++) stepWorld(world, DT, feedAt(world, -1 + i * 0.2));
@@ -342,6 +374,41 @@ describe('night', () => {
     expect(world.fish.mind.hunger).toBeGreaterThan(hunger + 0.15);
     expect(Number.isFinite(world.fish.body.position.x)).toBe(true);
     expect(isAsleep(world.fish.behavior)).toBe(true);
+  });
+});
+
+describe('hovering', () => {
+  it('drifts and nods a little instead of hanging fixed in the water', () => {
+    for (const seed of [1, 2, 3]) {
+      const world = createWorld(seed);
+      const bl = world.tuning.bodyLength;
+      const from = vec3();
+      let tracking = false;
+      let moved = 0;
+      let nodded = 0;
+      for (let i = 0; i < 6000; i++) {
+        stepWorld(world, DT, NO_POINTER);
+        const { behavior, body } = world.fish;
+        if (behavior.name !== 'hover' || behavior.elapsed < 2.5) {
+          tracking = false;
+          continue;
+        }
+        if (!tracking) {
+          tracking = true;
+          from.x = body.position.x;
+          from.y = body.position.y;
+          from.z = body.position.z;
+        }
+        const p = body.position;
+        moved = Math.max(moved, Math.hypot(p.x - from.x, p.y - from.y, p.z - from.z) / bl);
+        nodded = Math.max(nodded, Math.abs(body.pitch));
+      }
+      expect(moved).toBeGreaterThan(0.08);
+      // Still a hover: it stays within a fraction of a body length.
+      expect(moved).toBeLessThan(0.4);
+      expect(nodded).toBeGreaterThan(0.04);
+      expect(nodded).toBeLessThan(0.15);
+    }
   });
 });
 
