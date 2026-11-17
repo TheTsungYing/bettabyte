@@ -206,7 +206,9 @@ export function stepBrain(
     softmax(brain.scores, state.name, noRepeat(state.name), 1, mt.temperature, picks);
     switchTo(brain, state, sample(picks, ctx.rng()), 'done', ctx);
   } else if (state.name !== 'startle') {
-    const sensed = ctx.perception.senseChanged && state.elapsed >= SENSED_MIN_SEC;
+    // Noticing or losing the pointer, or pellets landing, is reconsidered at once.
+    const news = ctx.perception.senseChanged || ctx.perception.splashNews;
+    const sensed = news && state.elapsed >= SENSED_MIN_SEC;
     const due = state.elapsed >= minSecFor(state.name) && brain.sinceReview >= mt.decisionInterval;
     if (sensed || due) {
       brain.sinceReview = 0;

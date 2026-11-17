@@ -32,6 +32,7 @@ import {
 import { forwardOf, speedOf } from './locomotion';
 import { clamp, lerp, smoothstep, wrapAngle } from './math';
 import { byTrust, cellAt, type Memory, mealDue, noveltyOf, shyness, tameness } from './memory';
+import { isStuffed } from './mind';
 import { forgetLastKnown, noticeGlance } from './perception';
 import { begUrge, nestUrge, startBeg, startNest, stepBeg, stepNest } from './social';
 import {
@@ -102,6 +103,14 @@ export function minSecFor(name: BehaviorName): number {
 // --- Scoring --------------------------------------------------------------------------------
 
 /**
+ * Eating outscores every idle behavior (explore at its brisk-morning best included, after
+ * inertia), so food in sight or pellets landing break off whatever the fish was idly doing.
+ */
+const EAT = 0.95;
+/** Pellets just landed: watching the owner or begging counts for this much. */
+const SPLASH_DISTRACTS = 0.5;
+
+/**
  * Scores in [0, 1]. Each is a weight times a few considerations (response curves over needs,
  * moods and senses). The calm weights keep the Phase 1 mix of exploring, hovering, looking and
  * the odd dash.
@@ -114,6 +123,7 @@ export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): numbe
   const breath = 1 - smoothstep(0.8, 0.95, mind.air);
   const tapped = smoothstep(1.5, 3, mind.tapPressure);
   const m = ctx.memory;
+  const fed = p.splashSec > 0 ? SPLASH_DISTRACTS : 1;
   switch (name) {
     case 'explore':
       return clamp(0.4 * rested * calm * (0.7 + 0.6 * t.activity) * c.activity, 0, 1);
@@ -137,8 +147,9 @@ export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): numbe
         (p.sense === 'seen' ? 0.85 : 0.7) * smoothstep(0.25, 0.6, mind.curiosity) * calm * calm;
       // A tame fish swims over to greet an owner who has been away.
       const greet = p.sense === 'seen' && m.greetSec > 0 ? 0.9 * tameness(m) * calm : 0;
-      // A hungry tame fish would rather beg than just look.
-      return Math.max(watch, greet) * (1 - 0.6 * begUrge(ctx));
+      // A hungry tame fish would rather beg than just look, and any fish would rather go to
+      // pellets that just landed.
+      return Math.max(watch, greet) * (1 - 0.6 * begUrge(ctx)) * fed;
     }
     case 'investigate':
       return p.sense === 'none' && p.lastKnownConfidence > 0
@@ -154,9 +165,12 @@ export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): numbe
     case 'surface':
       return 0.98 * smoothstep(0.55, 0.95, mind.air);
     case 'eat':
-      return p.food < 0 ? 0 : 0.92 * smoothstep(0.05, 0.25, mind.hunger) * calm;
+      // Food in sight is taken unless the fish is stuffed, hungry or not; pellets that just
+      // landed are worth going to see either way (a stuffed fish only looks).
+      if (p.food >= 0 && !isStuffed(mind)) return EAT * calm;
+      return p.splashSec > 0 ? EAT * p.splashPull * calm : 0;
     case 'forage': {
-      if (p.food >= 0) return 0;
+      if (p.food >= 0 || p.splashSec > 0) return 0;
       const hungry = 0.3 * smoothstep(0.5, 0.95, mind.hunger) * c.activity;
       // Around the usual mealtime the fish waits up by the surface, hungry or not.
       const waiting = 0.7 * mealDue(m, ctx.clockSec);
@@ -169,7 +183,7 @@ export function scoreBehavior(name: ScoredBehavior, ctx: BehaviorContext): numbe
     case 'hide':
       return 0.97 * smoothstep(0.2, 0.5, mind.fear) * tapped;
     case 'beg':
-      return 0.93 * begUrge(ctx) * calm * calm;
+      return 0.93 * begUrge(ctx) * calm * calm * fed;
     case 'nest':
       return 0.62 * nestUrge(ctx) * calm * breath;
   }

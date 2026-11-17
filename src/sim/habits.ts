@@ -16,11 +16,11 @@ import {
 import { type Pellet, removePellet } from './food';
 import { clamp, smoothstep, wrapAngle } from './math';
 import { cellCentre, gainTrust, mealDue, PLACE_COLUMNS, PLACE_ROWS, TRUST } from './memory';
-import { eatPellet, finishRest, gulpAir } from './mind';
-import { MOUTH_AHEAD } from './perception';
+import { eatPellet, finishRest, gulpAir, isStuffed } from './mind';
+import { forgetSplash, MOUTH_AHEAD } from './perception';
 import type { Rng } from './rng';
 import { arriveSpeed, CRAWL_SPEED, clampToComfort, comfortLimit } from './steering';
-import { distanceVec3, setVec3, vec3 } from './vec3';
+import { copyVec3, distanceVec3, setVec3, vec3 } from './vec3';
 
 /*
  * The betta's own habits: rising for air, eating, foraging, lying on a leaf, sleeping, hiding in
@@ -333,28 +333,62 @@ const CHEW_SEC = 0.8;
 /** The last stretch to a pellet is a quick dart. */
 const DART_RANGE = 1.5;
 const DART_SPEED = 0.9;
-const FULL = 0.1;
+/** Stages of eat: going to the food, swallowing a pellet, looking at food it will not take. */
+const EAT_GO = 0;
+const EAT_CHEW = 1;
+const EAT_LOOK = 2;
+/** Going to see without eating, the fish stops this far (BL) off and looks this long (s). */
+const LOOK_REACH = 1.2;
+const LOOK_SEC = 2.5;
 
 const mouth = vec3();
 
 export function startEat(state: BehaviorState, ctx: BehaviorContext): void {
-  state.spot = ctx.perception.food;
+  const p = ctx.perception;
+  state.spot = p.food;
+  copyVec3(state.target, p.splash);
   state.speed = 0.75;
   state.timeout = 40;
 }
 
+/** The meal (or the look) is over: the pellets that landed are no longer news. */
+function finishEat(state: BehaviorState, ctx: BehaviorContext): void {
+  forgetSplash(ctx.perception);
+  state.done = true;
+}
+
+function enterStage(state: BehaviorState, stage: number): void {
+  state.stage = stage;
+  state.stageStart = state.elapsed;
+}
+
+/**
+ * Goes to the food and eats it pellet by pellet until stuffed. Pellets that just landed are
+ * worth going to see either way: a stuffed fish swims over, looks and leaves them; a fish that
+ * cannot see them yet heads for the splash until it does.
+ */
 export function stepEat(state: BehaviorState, ctx: BehaviorContext, drive: Drive): void {
   const { body, tuning, decor, food, mind, perception: p } = ctx;
   const bl = tuning.bodyLength;
-  if (state.stage === 1) {
-    // A moment to swallow, then the next pellet if still hungry.
+  const stuffed = isStuffed(mind);
+  if (state.stage === EAT_CHEW) {
+    // A moment to swallow, then the next pellet unless stuffed.
     if (state.elapsed - state.stageStart >= CHEW_SEC) {
-      if (mind.hunger < FULL || p.food < 0) state.done = true;
+      if (stuffed || (p.food < 0 && p.splashSec <= 0)) finishEat(state, ctx);
       else {
-        state.stage = 0;
+        state.stage = EAT_GO;
         state.spot = p.food;
       }
     }
+    return;
+  }
+  if (state.stage === EAT_LOOK) {
+    // Hold still, facing the food it came to see.
+    drive.heading.yaw = yawToward(state.target, body, body.yaw);
+    drive.heading.pitch = 0;
+    drive.turnFirst = false;
+    const looked = state.elapsed - state.stageStart >= LOOK_SEC;
+    if (looked || state.elapsed >= state.timeout) finishEat(state, ctx);
     return;
   }
   let pellet: Pellet | undefined = food.pellets[state.spot];
@@ -362,11 +396,13 @@ export function stepEat(state: BehaviorState, ctx: BehaviorContext, drive: Drive
     pellet = p.food >= 0 ? food.pellets[p.food] : undefined;
     state.spot = p.food;
   }
-  if (!pellet || pellet.stage === 'free') {
-    state.done = true;
+  if (pellet?.stage === 'free') pellet = undefined;
+  if (!pellet && p.splashSec <= 0) {
+    finishEat(state, ctx);
     return;
   }
-  const target = pellet.position;
+  const target = pellet ? pellet.position : p.splash;
+  copyVec3(state.target, target);
   const distance = headFor(drive.heading, target, body, bl);
   if (target.y > decor.surfaceY - 0.8 * bl) {
     drive.options.openTop = true;
@@ -380,9 +416,19 @@ export function stepEat(state: BehaviorState, ctx: BehaviorContext, drive: Drive
   if (distance < 2.5 && nearObstacle(decor, target, 0.5 * bl)) {
     drive.options.ignore = target.x > 0 ? OBSTACLE_HAMMOCK : OBSTACLE_PLANT;
   }
-  drive.wantSpeed = distance > DART_RANGE ? arriveSpeed(distance, state.speed, tuning) : DART_SPEED;
   drive.moving = true;
   drive.turnFirst = false;
+  if (state.elapsed >= state.timeout) {
+    finishEat(state, ctx);
+    return;
+  }
+  if (stuffed || !pellet) {
+    // Only going to see: too full to eat, or the pellets are not in sight yet.
+    drive.wantSpeed = arriveSpeed(Math.max(distance - LOOK_REACH, 0), state.speed, tuning);
+    if (distance < LOOK_REACH) enterStage(state, EAT_LOOK);
+    return;
+  }
+  drive.wantSpeed = distance > DART_RANGE ? arriveSpeed(distance, state.speed, tuning) : DART_SPEED;
 
   const f = Math.cos(body.pitch);
   setVec3(
@@ -397,9 +443,8 @@ export function stepEat(state: BehaviorState, ctx: BehaviorContext, drive: Drive
     // Every pellet came from the owner: a little more trust, within the day's limit.
     gainTrust(ctx.memory, TRUST.feed, ctx.clockSec, ctx.temperament);
     ctx.memory.lastAteClock = ctx.clockSec;
-    nextStage(state);
+    enterStage(state, EAT_CHEW);
   }
-  if (state.elapsed >= state.timeout) state.done = true;
 }
 
 /** The top-row cell where food has landed most, or -1 when nowhere stands out. */

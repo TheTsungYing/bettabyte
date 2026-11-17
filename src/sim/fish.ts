@@ -49,6 +49,7 @@ import type { Nest } from './nest';
 import {
   createPerception,
   noticeGlance,
+  noticeSplash,
   noticeTap,
   type Perception,
   type PointerStimulus,
@@ -210,7 +211,8 @@ function feel(fish: Fish, ctx: FishContext, input: Readonly<FishInput>, asleep: 
   const interest = m.habituation.splash;
   habituate(m, 'splash', 1);
   if (!asleep) {
-    noticeGlance(p, splash, interest);
+    // Within sight it goes to see (the eat behavior); farther off it only turns to look.
+    if (!noticeSplash(p, splash, body, tuning, interest)) noticeGlance(p, splash, interest);
     return;
   }
   const bl = tuning.bodyLength;

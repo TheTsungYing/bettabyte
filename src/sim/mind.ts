@@ -33,7 +33,19 @@ export interface Mind {
   tapPressure: number;
   /** Mood: 1 on swallowing a pellet, gone within a minute; it keeps looking where the food was. */
   foodSearch: number;
+  /**
+   * Need: how much of a meal is in the belly right now. Each pellet adds a share (5-7 fill it),
+   * gone within the hour. Hunger decides whether to go looking for food; fullness decides
+   * whether to take food that is right there. Not saved: a restart at worst lets the fish eat
+   * one more helping.
+   */
+  fullness: number;
 }
+
+/** Fullness at which the fish is stuffed and leaves the rest of the food alone. */
+const STUFFED = 0.9;
+/** Seconds a stuffed belly takes to empty. */
+const FULLNESS_FADE_SEC = 3600;
 
 /** How long (s) a fish goes on looking for more after its last pellet. */
 const FOOD_SEARCH_SEC = 50;
@@ -58,6 +70,7 @@ export function createMind(): Mind {
     sleepSpot: -1,
     tapPressure: 0,
     foodSearch: 0,
+    fullness: 0,
   };
 }
 
@@ -66,10 +79,19 @@ export function hungerRateFor(mt: Readonly<MindTuning>, t: Readonly<Temperament>
   return (mt.hungerRate * 8) / hoursUntilHungry(t);
 }
 
-/** A fish eats a pellet: hunger drops by a pellet's worth (`pelletSatiety` fills in 5-6). */
+/**
+ * A fish eats a pellet: hunger drops by a pellet's worth (`pelletSatiety` fills in 5-6), and
+ * the belly fills by its share of `pelletsToFill`.
+ */
 export function eatPellet(mind: Mind, mt: Readonly<MindTuning>, t: Readonly<Temperament>): void {
   mind.hunger = clamp(mind.hunger - (mt.pelletSatiety * 5.5) / pelletsToFill(t), 0, 1);
+  mind.fullness = clamp(mind.fullness + 1 / pelletsToFill(t), 0, 1);
   mind.foodSearch = 1;
+}
+
+/** Too full to take another pellet, however close it is. */
+export function isStuffed(mind: Readonly<Mind>): boolean {
+  return mind.fullness >= STUFFED;
 }
 
 /** A gulp of air at the surface; the next breath's pace varies by +-20%. */
@@ -100,6 +122,7 @@ export function catchUpMind(
   t: Readonly<Temperament>,
 ): void {
   mind.hunger = clamp(mind.hunger + hungerRateFor(mt, t) * gapSec, 0, 1);
+  mind.fullness = Math.max(mind.fullness - gapSec / FULLNESS_FADE_SEC, 0);
   mind.air = clamp(mind.air, 0, 0.5);
   mind.energy = 1;
   mind.fear = 0;
@@ -177,6 +200,7 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   mind.sinceRest = input.asleep ? 0 : mind.sinceRest + dtSec;
   mind.tapPressure *= 0.5 ** (dtSec / mt.tapPressureHalfLife);
   mind.foodSearch = Math.max(mind.foodSearch - dtSec / FOOD_SEARCH_SEC, 0);
+  mind.fullness = Math.max(mind.fullness - dtSec / FULLNESS_FADE_SEC, 0);
 
   mind.fear *= 0.5 ** (dtSec / mt.fearHalfLife);
   const rough = p.roughness * mt.roughFear * fearScale(t) * input.roughFearScale;

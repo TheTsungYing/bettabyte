@@ -204,6 +204,69 @@ describe('feeding', () => {
     }
   });
 
+  it('eats pellets it can see even when it is not hungry', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const world = createWorld(seed);
+      run(world, 3);
+      place(world, 0, 0.2, 0.1, 0);
+      world.fish.mind.hunger = 0.02;
+      stepWorld(world, DT, feedAt(world, 0.3));
+      run(world, 30);
+      expect(world.food.count).toBeLessThan(3);
+    }
+  });
+
+  it('a slightly hungry fish eats the whole pinch, dropping what it was doing', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const world = createWorld(seed);
+      run(world, 3);
+      place(world, 0, 0.2, 0.1, 0);
+      world.fish.mind.hunger = 0.3;
+      stepWorld(world, DT, feedAt(world, 0.3));
+      let goneFor = -1;
+      for (let i = 0; i < 20 && goneFor < 0; i++) {
+        stepWorld(world, DT, NO_POINTER);
+        if (world.fish.behavior.name === 'eat') goneFor = i * DT;
+      }
+      expect(goneFor).toBeGreaterThanOrEqual(0);
+      run(world, 60);
+      expect(world.food.count).toBe(0);
+    }
+  });
+
+  it('a stuffed fish swims over to look at pellets landing, but eats none', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const world = createWorld(seed);
+      run(world, 3);
+      // Well away from where the pinch lands, facing the other way.
+      place(world, -0.6, 0.1, 0, Math.PI);
+      world.fish.mind.hunger = 0.02;
+      world.fish.mind.fullness = 1;
+      stepWorld(world, DT, feedAt(world, 0.3));
+      const pinch = world.food.pellets.find((pellet) => pellet.stage !== 'free');
+      if (!pinch) throw new Error('no pellets');
+      const bl = world.tuning.bodyLength;
+      const gap = () => {
+        const p = world.fish.body.position;
+        const q = pinch.position;
+        return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) / bl;
+      };
+      const start = gap();
+      let closest = start;
+      let went = false;
+      for (let i = 0; i < 200; i++) {
+        stepWorld(world, DT, NO_POINTER);
+        closest = Math.min(closest, gap());
+        if (world.fish.behavior.name === 'eat') went = true;
+      }
+      expect(went).toBe(true);
+      expect(closest).toBeLessThan(Math.min(start - 1.5, 2));
+      run(world, 40);
+      expect(world.food.count).toBe(3);
+      expect(world.fish.behavior.name).not.toBe('eat');
+    }
+  });
+
   it('keeps looking near where it ate for a while after the last pellet', () => {
     let searched = 0;
     for (let seed = 1; seed <= 8; seed++) {
@@ -341,6 +404,20 @@ describe('night', () => {
         stepWorld(world, DT, pointer.moveTo(x + Math.sin(i * 0.7) * 0.2, y));
         expect(world.fish.behavior.name).toBe('sleep');
       }
+    }
+  });
+
+  it('sleeps through pellets landing far from its bed', () => {
+    for (const seed of [1, 2, 3]) {
+      const world = asleepAtNight(seed);
+      const bed = world.fish.body.position;
+      // The far end of the tank from the bed.
+      stepWorld(world, DT, feedAt(world, bed.x > 0 ? -1.4 : 1.4));
+      for (let i = 0; i < 300; i++) {
+        stepWorld(world, DT, NO_POINTER);
+        expect(isAsleep(world.fish.behavior)).toBe(true);
+      }
+      expect(world.food.count).toBe(3);
     }
   });
 

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { addStartleFear, createMind, type MindInput, stepMind } from './mind';
+import {
+  addStartleFear,
+  catchUpMind,
+  createMind,
+  eatPellet,
+  isStuffed,
+  type MindInput,
+  stepMind,
+} from './mind';
 import { createPerception, type Perception } from './perception';
 import { DEFAULT_TEMPERAMENT } from './temperament';
 import { DEFAULT_MIND_TUNING as M } from './tuning';
@@ -101,5 +109,39 @@ describe('energy', () => {
     run(10, () => stepMind(rest, input(p, { resting: true }), DT));
     expect(hover.energy).toBeGreaterThan(cruise.energy);
     expect(rest.energy).toBeGreaterThan(hover.energy);
+  });
+});
+
+describe('fullness', () => {
+  it('is stuffed after five to seven pellets, however hungry the fish was', () => {
+    for (const appetite of [0.2, 0.5, 0.8]) {
+      for (const hunger of [0, 1]) {
+        const mind = createMind();
+        mind.hunger = hunger;
+        const t = { ...DEFAULT_TEMPERAMENT, appetite };
+        let pellets = 0;
+        while (!isStuffed(mind) && pellets < 20) {
+          eatPellet(mind, M, t);
+          pellets += 1;
+        }
+        expect(pellets).toBeGreaterThanOrEqual(5);
+        expect(pellets).toBeLessThanOrEqual(7);
+      }
+    }
+  });
+
+  it('empties within the hour, awake or after a pause', () => {
+    const mind = createMind();
+    mind.fullness = 1;
+    const quiet = createPerception();
+    run(600, () => stepMind(mind, input(quiet), DT));
+    expect(isStuffed(mind)).toBe(false);
+    run(3000, () => stepMind(mind, input(quiet), DT));
+    expect(mind.fullness).toBeLessThan(0.01);
+
+    const paused = createMind();
+    paused.fullness = 1;
+    catchUpMind(paused, 1800, M, DEFAULT_TEMPERAMENT);
+    expect(paused.fullness).toBeCloseTo(0.5, 5);
   });
 });

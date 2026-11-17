@@ -74,6 +74,15 @@ export interface Perception {
   glance: Vec3;
   glanceSec: number;
   glanceStrength: number;
+  /**
+   * Pellets just landed within sight: where, for how many more seconds the fish means to go and
+   * see, and how strongly it is drawn (0-1, softened by habituation but never to nothing).
+   * `splashNews` is set only on the tick they land, so the brain can reconsider at once.
+   */
+  splash: Vec3;
+  splashSec: number;
+  splashPull: number;
+  splashNews: boolean;
   /** Alarm of this tick's taps on the glass after habituation, 0-1 (the startle tiers use it). */
   tapAlarm: number;
 }
@@ -116,6 +125,10 @@ export function createPerception(): Perception {
     glance: vec3(),
     glanceSec: 0,
     glanceStrength: 0,
+    splash: vec3(),
+    splashSec: 0,
+    splashPull: 0,
+    splashNews: false,
     tapAlarm: 0,
   };
 }
@@ -134,6 +147,11 @@ export function forgetLastKnown(perception: Perception): void {
   perception.lastKnownConfidence = 0;
 }
 
+/** The fish has been to see where the pellets landed; the splash is no longer news. */
+export function forgetSplash(perception: Perception): void {
+  perception.splashSec = 0;
+}
+
 /**
  * The sim did not run for `gapSec` (the wallpaper was paused): nobody was at the glass for that
  * long, so an owner who shows up afterwards has been away, however briefly the pointer was gone
@@ -141,6 +159,7 @@ export function forgetLastKnown(perception: Perception): void {
  */
 export function catchUpPerception(perception: Perception, gapSec: number): void {
   forgetLastKnown(perception);
+  forgetSplash(perception);
   perception.present = false;
   perception.stillSec = Math.min(perception.stillSec + gapSec, LONG_AGO);
   perception.absentSec = Math.min(perception.absentSec + gapSec, LONG_AGO);
@@ -165,6 +184,8 @@ export function stepPerception(
   p.tapDistance = FAR;
   p.tapAlarm = 0;
   p.glanceSec = Math.max(p.glanceSec - dtSec, 0);
+  p.splashSec = Math.max(p.splashSec - dtSec, 0);
+  p.splashNews = false;
   const bl = tuning.bodyLength;
   p.hasPointer = input.pointer !== null;
   if (input.pointer) copyVec3(p.pointer, input.pointer);
@@ -307,6 +328,35 @@ export function noticeGlance(p: Perception, point: Readonly<Vec3>, strength: num
 const GLANCE_SEC = 2;
 /** Pellets are small: seen within this distance (BL), felt (the lateral line) much closer. */
 const FOOD_SIGHT = 8;
+/** How long (s) pellets landing stay worth going to see, if nothing else comes first. */
+const SPLASH_SEC = 12;
+/**
+ * However used to feeding time the fish gets, pellets landing still draw it this much (0-1):
+ * habituation softens the reaction, never to nothing.
+ */
+const SPLASH_PULL_FLOOR = 0.8;
+
+/**
+ * Pellets splashed in at `point`. Within sight (any direction: the plop carries) the fish means
+ * to go and see, drawn by `interest` (the splash habituation). Returns false when too far off.
+ */
+export function noticeSplash(
+  p: Perception,
+  point: Readonly<Vec3>,
+  body: Readonly<Kinematics>,
+  tuning: FishTuning,
+  interest: number,
+): boolean {
+  const distance =
+    Math.hypot(point.x - body.position.x, point.y - body.position.y, point.z - body.position.z) /
+    tuning.bodyLength;
+  if (distance >= FOOD_SIGHT) return false;
+  copyVec3(p.splash, point);
+  p.splashSec = SPLASH_SEC;
+  p.splashPull = SPLASH_PULL_FLOOR + (1 - SPLASH_PULL_FLOOR) * clamp(interest, 0, 1);
+  p.splashNews = true;
+  return true;
+}
 const FOOD_FEEL = 1.5;
 /** The mouth is this far (BL) ahead of the body centre. */
 export const MOUTH_AHEAD = 0.45;
