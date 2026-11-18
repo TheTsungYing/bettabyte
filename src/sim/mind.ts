@@ -34,8 +34,8 @@ export interface Mind {
   /** Mood: 1 on swallowing a pellet, gone within a minute; it keeps looking where the food was. */
   foodSearch: number;
   /**
-   * Need: how much of a meal is in the belly right now. Each pellet adds a share (5-7 fill it),
-   * gone within the hour. Hunger decides whether to go looking for food; fullness decides
+   * Need: how much of a meal is in the belly right now. Each pellet adds a share (5-7 fill it);
+   * once the meal is over it empties within the hour. Hunger decides whether to go looking for food; fullness decides
    * whether to take food that is right there. Not saved: a restart at worst lets the fish eat
    * one more helping.
    */
@@ -200,7 +200,11 @@ export function stepMind(mind: Mind, input: MindInput, dtSec: number): void {
   mind.sinceRest = input.asleep ? 0 : mind.sinceRest + dtSec;
   mind.tapPressure *= 0.5 ** (dtSec / mt.tapPressureHalfLife);
   mind.foodSearch = Math.max(mind.foodSearch - dtSec / FOOD_SEARCH_SEC, 0);
-  mind.fullness = Math.max(mind.fullness - dtSec / FULLNESS_FADE_SEC, 0);
+  // The belly empties once the meal is over: emptying while still eating would let a fish that
+  // just got stuffed slip back under and take one more pellet.
+  if (mind.foodSearch === 0) {
+    mind.fullness = Math.max(mind.fullness - dtSec / FULLNESS_FADE_SEC, 0);
+  }
 
   mind.fear *= 0.5 ** (dtSec / mt.fearHalfLife);
   const rough = p.roughness * mt.roughFear * fearScale(t) * input.roughFearScale;

@@ -212,6 +212,7 @@ export function stepBrain(
     const due = state.elapsed >= minSecFor(state.name) && brain.sinceReview >= mt.decisionInterval;
     if (sensed || due) {
       brain.sinceReview = 0;
+      ctx.perception.splashNews = false;
       const current = brain.scores[state.name as ScoredBehavior] * mt.inertia;
       let rival = 0;
       for (const name of SCORED_BEHAVIORS) {

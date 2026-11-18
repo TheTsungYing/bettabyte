@@ -234,6 +234,29 @@ describe('feeding', () => {
     }
   });
 
+  it('goes for pellets at once even when they land just as it starts something else', () => {
+    const idle: BehaviorName[] = ['explore', 'hover', 'look', 'dash'];
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const world = createWorld(seed);
+      run(world, 3);
+      world.fish.mind.hunger = 0.3;
+      // Wait for the moment a new idle behavior has just begun.
+      for (let i = 0; i < 2000; i++) {
+        const { name, elapsed } = world.fish.behavior;
+        if (idle.includes(name) && elapsed > 0 && elapsed < 0.2) break;
+        stepWorld(world, DT, NO_POINTER);
+      }
+      expect(world.fish.behavior.elapsed).toBeLessThan(0.2);
+      stepWorld(world, DT, feedAt(world, world.fish.body.position.x));
+      let goneFor = -1;
+      for (let i = 0; i < 10 && goneFor < 0; i++) {
+        stepWorld(world, DT, NO_POINTER);
+        if (world.fish.behavior.name === 'eat') goneFor = i * DT;
+      }
+      expect(goneFor, `seed ${seed}`).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   it('a stuffed fish swims over to look at pellets landing, but eats none', () => {
     for (const seed of [1, 2, 3, 4, 5, 6]) {
       const world = createWorld(seed);
@@ -264,6 +287,54 @@ describe('feeding', () => {
       run(world, 40);
       expect(world.food.count).toBe(3);
       expect(world.fish.behavior.name).not.toBe('eat');
+    }
+  });
+
+  it('takes a pellet just above or below by rising or sinking to it, not by circling', () => {
+    const bl = 0.3;
+    // Where the fish starts (height, BL from the middle) and the pellet from it (BL): ahead, up.
+    const cases = [
+      [0, 0.3, -0.8],
+      [0, 0, -1],
+      [0, 0.3, 1],
+      [0, -0.2, -1.2],
+      // Far down, almost straight below: out of reach of the steepest dive.
+      [2, 0.8, -5],
+      [2, -0.5, -5],
+    ];
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      for (const [height = 0, ahead = 0, up = 0] of cases) {
+        const label = `seed ${seed} pellet ${ahead},${up}`;
+        const world = createWorld(seed);
+        run(world, 3);
+        place(world, 0, height * bl, 0.1, 0);
+        world.fish.mind.hunger = 0.5;
+        const pellet = world.food.pellets[0];
+        if (!pellet) throw new Error('no pellet');
+        pellet.stage = 'sinking';
+        pellet.age = 0;
+        pellet.position.x = ahead * bl;
+        pellet.position.y = (height + up) * bl;
+        pellet.position.z = 0.1;
+        world.food.count = 1;
+        let swept = 0;
+        let yaw = world.fish.body.yaw;
+        let eatenBy = -1;
+        for (let i = 0; i < 200 && eatenBy < 0; i++) {
+          stepWorld(world, DT, NO_POINTER);
+          const next = world.fish.body.yaw;
+          // Only once it is going for the food: before that it may be mid-turn on its own.
+          if (world.fish.behavior.name === 'eat') {
+            swept += Math.abs(Math.atan2(Math.sin(next - yaw), Math.cos(next - yaw)));
+          }
+          yaw = next;
+          if (world.food.count === 0) eatenBy = i * DT;
+        }
+        expect(eatenBy, label).toBeGreaterThan(0);
+        expect(eatenBy, label).toBeLessThan(Math.abs(up) > 3 ? 12 : 6);
+        // At most a half turn to face it; circling round to line up sweeps a full turn or more.
+        expect(swept, label).toBeLessThan(Math.PI);
+      }
     }
   });
 

@@ -121,6 +121,10 @@ export function liveWeek(seed: number, style: OwnerStyle, days = 7): DayReport[]
           visitStart = t;
           const p = fish.body.position;
           if (afterDinner) clampToGlass(world, DINNER_X, world.bounds.halfHeight * 0.6, anchor);
+          // The evening visit measures how close the fish comes, so the hand goes to the same
+          // open spot every day: in front of a fish lying on the hammock, up in a corner, the
+          // glass and surface alone would hold it back.
+          else if (probe) clampToGlass(world, 0, 0, anchor);
           else clampToGlass(world, p.x, p.y, anchor);
         }
         const roughNow = style === 'rough' && !probe && (t - visitStart) % 40 < 20;

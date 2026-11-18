@@ -30,7 +30,10 @@ describe('a week with a gentle owner', { timeout: 300_000 }, () => {
 
   it('waits up by the surface before dinner by the end of the week', () => {
     expect(last.waitingShare).toBeGreaterThan(0.5);
-    expect(last.waitingShare).toBeGreaterThan(first.waitingShare + 0.25);
+    // A quarter of an hour on one evening swings with chance; three evenings show the habit.
+    const mean = (days: typeof week) =>
+      days.reduce((sum, day) => sum + day.waitingShare, 0) / days.length;
+    expect(mean(week.slice(4))).toBeGreaterThan(mean(week.slice(0, 3)) + 0.25);
   });
 
   it('has a bubble nest most evenings once it has settled in', () => {

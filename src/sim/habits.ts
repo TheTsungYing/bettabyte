@@ -14,13 +14,14 @@ import {
   type PerchSpot,
 } from './decor';
 import { type Pellet, removePellet } from './food';
-import { clamp, smoothstep, wrapAngle } from './math';
+import { forwardOf } from './locomotion';
+import { clamp, lerp, smoothstep, wrapAngle } from './math';
 import { cellCentre, gainTrust, mealDue, PLACE_COLUMNS, PLACE_ROWS, TRUST } from './memory';
 import { eatPellet, finishRest, gulpAir, isStuffed } from './mind';
 import { forgetSplash, MOUTH_AHEAD } from './perception';
 import type { Rng } from './rng';
 import { arriveSpeed, CRAWL_SPEED, clampToComfort, comfortLimit } from './steering';
-import { copyVec3, distanceVec3, setVec3, vec3 } from './vec3';
+import { copyVec3, distanceVec3, setVec3, type Vec3, vec3 } from './vec3';
 
 /*
  * The betta's own habits: rising for air, eating, foraging, lying on a leaf, sleeping, hiding in
@@ -341,7 +342,79 @@ const EAT_LOOK = 2;
 const LOOK_REACH = 1.2;
 const LOOK_SEC = 2.5;
 
+/**
+ * A pellet this close (BL) but not in line with the mouth is not chased round in a loop: the
+ * fish holds station, tips its head toward it and sculls up, down or back onto it with its
+ * pectoral fins, as a betta picking food out of the water does. Once the mouth lines up (within
+ * PICK_AIM, as a cosine) the last stretch is the usual dart.
+ */
+const PICK_RANGE = 1.5;
+const PICK_AIM = Math.cos(0.45);
+/**
+ * Food more steeply above or below than this (rad) is out of reach of a swimming climb or dive
+ * (the nose cannot point at it), at any distance: the fish goes straight up or down to it.
+ * Turning toward a spot almost straight below or above only winds a swimming fish into a spiral.
+ */
+const PICK_STEEP = 0.7;
+/** Farther off, food more than this far off the nose (as a cosine) is turned onto at a crawl. */
+const TURN_AIM = Math.cos(0.9);
+/**
+ * Nose up or down this far (rad) at most while picking close by; a long way up or down (from
+ * PICK_NEAR to PICK_FAR BL) the head tips as far as a climb does, so the drop reads as a dive.
+ */
+const PICK_PITCH = 0.6;
+const PICK_NEAR = 1.5;
+const PICK_FAR = 4;
+/** Closing speed (BL/s): this close by, rising to the second a long way off; pull per second. */
+const PICK_SPEED = 0.8;
+const PICK_SPEED_FAR = 1.4;
+const PICK_PULL = 2;
+/** Closer than this (BL, level) the fish keeps its heading and backs or edges onto the pellet. */
+const PICK_TURN = 0.6;
+/** Room (BL) kept below the surface and above the sand while sculling. */
+const PICK_TOP = 0.2;
+const PICK_BOTTOM = 0.12;
+
 const mouth = vec3();
+const ahead = vec3();
+const goal = vec3();
+
+/** Holds station and sculls toward `target` so the mouth comes to it (see PICK_RANGE). */
+function pickUp(ctx: BehaviorContext, drive: Drive, target: Readonly<Vec3>): void {
+  const { body, tuning, decor } = ctx;
+  const bl = tuning.bodyLength;
+  const p = body.position;
+  const level = Math.hypot(target.x - p.x, target.z - p.z);
+  const yaw = level / bl > PICK_TURN ? yawToward(target, body, body.yaw) : body.yaw;
+  drive.heading.yaw = yaw;
+  const far = smoothstep(PICK_NEAR, PICK_FAR, distanceVec3(target, p) / bl);
+  const tilt = lerp(PICK_PITCH, CLIMB_PITCH, far);
+  drive.heading.pitch = clamp(Math.atan2(target.y - p.y, level), -tilt, tilt);
+  drive.turnFirst = false;
+  drive.moving = false;
+  drive.wantSpeed = 0;
+  // Where the body has to be for the mouth to reach the pellet, as the fish is facing now.
+  setVec3(
+    goal,
+    target.x - ahead.x * MOUTH_AHEAD * bl,
+    clamp(
+      target.y - ahead.y * MOUTH_AHEAD * bl,
+      decor.floorY + PICK_BOTTOM * bl,
+      decor.surfaceY - PICK_TOP * bl,
+    ),
+    target.z - ahead.z * MOUTH_AHEAD * bl,
+  );
+  const gap = distanceVec3(goal, p);
+  const speed = lerp(PICK_SPEED, PICK_SPEED_FAR, far);
+  const step = Math.min(1, (speed * bl) / PICK_PULL / Math.max(gap, 1e-9));
+  setVec3(
+    drive.anchor,
+    p.x + (goal.x - p.x) * step,
+    p.y + (goal.y - p.y) * step,
+    p.z + (goal.z - p.z) * step,
+  );
+  drive.anchorPull = PICK_PULL;
+}
 
 export function startEat(state: BehaviorState, ctx: BehaviorContext): void {
   const p = ctx.perception;
@@ -428,16 +501,34 @@ export function stepEat(state: BehaviorState, ctx: BehaviorContext, drive: Drive
     if (distance < LOOK_REACH) enterStage(state, EAT_LOOK);
     return;
   }
-  drive.wantSpeed = distance > DART_RANGE ? arriveSpeed(distance, state.speed, tuning) : DART_SPEED;
-
-  const f = Math.cos(body.pitch);
+  forwardOf(body.yaw, body.pitch, ahead);
   setVec3(
     mouth,
-    body.position.x + f * Math.cos(body.yaw) * MOUTH_AHEAD * bl,
-    body.position.y + Math.sin(body.pitch) * MOUTH_AHEAD * bl,
-    body.position.z - f * Math.sin(body.yaw) * MOUTH_AHEAD * bl,
+    body.position.x + ahead.x * MOUTH_AHEAD * bl,
+    body.position.y + ahead.y * MOUTH_AHEAD * bl,
+    body.position.z + ahead.z * MOUTH_AHEAD * bl,
   );
-  if (distanceVec3(mouth, target) / bl < BITE_REACH) {
+  const toFood = distanceVec3(mouth, target);
+  const aim =
+    toFood > 1e-9
+      ? ((target.x - mouth.x) * ahead.x +
+          (target.y - mouth.y) * ahead.y +
+          (target.z - mouth.z) * ahead.z) /
+        toFood
+      : 1;
+  const level = Math.hypot(target.x - body.position.x, target.z - body.position.z);
+  const steep = Math.atan2(Math.abs(target.y - body.position.y), level) > PICK_STEEP;
+  if ((distance < PICK_RANGE && aim < PICK_AIM) || steep) {
+    pickUp(ctx, drive, target);
+  } else {
+    drive.wantSpeed =
+      distance > DART_RANGE ? arriveSpeed(distance, state.speed, tuning) : DART_SPEED;
+    // Food well off the nose: slow to a crawl and turn onto it tightly, instead of sweeping
+    // round it in a wide loop at full speed.
+    if (aim < TURN_AIM) drive.wantSpeed = Math.min(drive.wantSpeed, CRAWL_SPEED);
+  }
+
+  if (toFood / bl < BITE_REACH) {
     removePellet(food, pellet);
     eatPellet(mind, ctx.mindTuning, ctx.temperament);
     // Every pellet came from the owner: a little more trust, within the day's limit.

@@ -77,7 +77,8 @@ export interface Perception {
   /**
    * Pellets just landed within sight: where, for how many more seconds the fish means to go and
    * see, and how strongly it is drawn (0-1, softened by habituation but never to nothing).
-   * `splashNews` is set only on the tick they land, so the brain can reconsider at once.
+   * `splashNews` stays set until the brain has reconsidered (it may be busy starting something
+   * else when they land), so the news is never missed.
    */
   splash: Vec3;
   splashSec: number;
@@ -150,6 +151,7 @@ export function forgetLastKnown(perception: Perception): void {
 /** The fish has been to see where the pellets landed; the splash is no longer news. */
 export function forgetSplash(perception: Perception): void {
   perception.splashSec = 0;
+  perception.splashNews = false;
 }
 
 /**
@@ -185,7 +187,7 @@ export function stepPerception(
   p.tapAlarm = 0;
   p.glanceSec = Math.max(p.glanceSec - dtSec, 0);
   p.splashSec = Math.max(p.splashSec - dtSec, 0);
-  p.splashNews = false;
+  if (p.splashSec <= 0) p.splashNews = false;
   const bl = tuning.bodyLength;
   p.hasPointer = input.pointer !== null;
   if (input.pointer) copyVec3(p.pointer, input.pointer);
