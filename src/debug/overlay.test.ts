@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createWorld, stepWorld } from '../sim/world';
 import {
   browserVersion,
+  formatMemoryStatus,
   formatMind,
   formatPanel,
   type MindSnapshot,
@@ -208,5 +209,17 @@ describe('browserVersion', () => {
     expect(browserVersion(webView2)).toBe('Edg/141.0.3537.71');
     expect(browserVersion('Mozilla/5.0 Chrome/140.0.1.2 Safari/537.36')).toBe('Chrome/140.0.1.2');
     expect(browserVersion('curl/8')).toBe('unknown');
+  });
+});
+
+describe('formatMemoryStatus', () => {
+  it('tells the owner an unreadable save was kept aside', () => {
+    const status = { savedClock: null, failing: false } as const;
+    expect(
+      formatMemoryStatus({ ...status, source: { kind: 'unreadable', backedUp: true } }),
+    ).toContain('存檔讀不回來，已備份');
+    expect(
+      formatMemoryStatus({ ...status, source: { kind: 'unreadable', backedUp: false } }),
+    ).toContain('存檔讀不回來，備份失敗');
   });
 });

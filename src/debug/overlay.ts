@@ -271,7 +271,9 @@ export function formatMemoryStatus(status: MemoryStatus): string {
       ? `restored ${stampText(source.savedClock)} (+${(source.gapSec / 3600).toFixed(1)} h)`
       : source.kind === 'none'
         ? 'fresh start (no save found)'
-        : 'fresh start (save unreadable)';
+        : source.backedUp
+          ? '存檔讀不回來，已備份'
+          : '存檔讀不回來，備份失敗';
   const saved =
     status.savedClock === null ? 'not saved yet' : `saved ${stampText(status.savedClock)}`;
   return `${from}  ${saved}${status.failing ? '  SAVE FAILING' : ''}`;

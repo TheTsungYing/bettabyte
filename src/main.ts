@@ -69,7 +69,7 @@ function main(fishModel: FishModel, decorModel: DecorModel): void {
   // What the fish learned last time, if Lively kept it (ADR 0006); then saved every minute.
   const memoryAt = memoryKey(seed.source === 'url' ? seed.value : null);
   const memory = createMemoryStore(world, storage, loadMemory(world, storage, memoryAt), memoryAt);
-  memory.start(window);
+  memory.start(window, document);
   const activity = trackActivity(window);
   const art = createArtTuning();
   const renderer = createRenderer(canvas, fishModel, decorModel, {
@@ -204,6 +204,9 @@ function main(fishModel: FishModel, decorModel: DecorModel): void {
     },
     onPlaybackChanged(paused) {
       loop.setPaused('lively', paused);
+      // Lively may close the wallpaper while paused without a pagehide: keep what the fish learned.
+      // Steps only run inside animation frames, so the sim's last step is already done here.
+      if (paused) memory.save();
     },
     onFeed() {
       feedPresses += 1;
