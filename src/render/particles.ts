@@ -4,6 +4,7 @@ import type { TankBounds } from '../sim/world';
 import type { ArtTuning } from './art-tuning';
 import { SHAFT_GLSL, type ShaftUniforms } from './light-shafts';
 import type { Lighting } from './lighting';
+import { glslFloat, glslWave, LOOP_SEC, loopTime } from './loop-time';
 
 /**
  * Specks drifting in the water (the owner's Q7): one `Points` draw. All motion happens in the
@@ -18,12 +19,29 @@ const SPECK_SEED = 0x5bec;
 const BEHIND = 0.7;
 /** Specks keep this far (sim units) inside the front glass. */
 const FRONT_GAP = 0.04;
+/** Sink speed (sim units/s) of the slowest and fastest speck. */
+const SINK_MIN = 0.002;
+const SINK_MAX = 0.012;
 
 export interface SpeckLayout {
   /** x, y, z per speck: where it drifts about. */
   positions: Float32Array;
   /** Per speck: drift phase (0-1), sink speed (0-1), size (0-1), wobble (0-1). */
   seeds: Float32Array;
+  /**
+   * Per speck: how many times it sinks through the whole water in one loop (loop-time.ts), a
+   * whole number, so it is back where it started when the loop wraps.
+   */
+  laps: Float32Array;
+}
+
+/**
+ * Laps per loop for a speck whose sink seed is `seed` (0-1), in water `span` sim units tall: the
+ * speed between SINK_MIN and SINK_MAX, rounded to whole trips through the water.
+ */
+export function sinkLaps(seed: number, span: number): number {
+  const speed = SINK_MIN + (SINK_MAX - SINK_MIN) * seed;
+  return Math.max(1, Math.round((speed * LOOP_SEC) / span));
 }
 
 /**
@@ -34,6 +52,8 @@ export function layoutSpecks(bounds: TankBounds, count: number): SpeckLayout {
   const rng = createRng(SPECK_SEED);
   const positions = new Float32Array(count * 3);
   const seeds = new Float32Array(count * 4);
+  const laps = new Float32Array(count);
+  const span = 2 * bounds.halfHeight;
   const front = bounds.halfDepth - FRONT_GAP;
   const back = -bounds.halfDepth - BEHIND;
   for (let i = 0; i < count; i++) {
@@ -41,13 +61,16 @@ export function layoutSpecks(bounds: TankBounds, count: number): SpeckLayout {
     positions[i * 3 + 1] = (rng() * 2 - 1) * bounds.halfHeight;
     positions[i * 3 + 2] = back + (front - back) * rng();
     for (let k = 0; k < 4; k++) seeds[i * 4 + k] = rng();
+    laps[i] = sinkLaps(seeds[i * 4 + 1] as number, span);
   }
-  return { positions, seeds };
+  return { positions, seeds, laps };
 }
 
-const VERTEX = /* glsl */ `
+export const SPECK_VERTEX = /* glsl */ `
 ${SHAFT_GLSL}
 attribute vec4 aSeed;
+attribute float aLaps;
+// Render time within one loop (loop-time.ts); every rate below loops with it.
 uniform float uTime;
 uniform float uBottom;
 uniform float uTop;
@@ -61,16 +84,17 @@ void main() {
   float t = uTime;
   vec4 s = aSeed;
   float span = uTop - uBottom;
-  // Sink slowly; past the sand, come back in at the top.
-  float sink = mix( 0.002, 0.012, s.y );
+  // Sink slowly; past the sand, come back in at the top. Whole trips per loop, so the wrap of
+  // uTime puts every speck back where it was.
+  float sink = aLaps * span / ${glslFloat(LOOP_SEC)};
   float y = uBottom + mod( position.y - uBottom - t * sink, span );
   vec3 p = vec3( position.x, y, position.z );
   // Wander in the faint currents.
   float a = mix( 0.015, 0.05, s.w );
   p += a * vec3(
-    sin( t * 0.21 + s.x * 6.3 ) + 0.4 * sin( t * 0.53 + s.w * 9.1 ),
-    0.5 * sin( t * 0.17 + s.x * 4.1 ),
-    sin( t * 0.19 + s.z * 7.7 )
+    sin( t * ${glslWave(0.21)} + s.x * 6.3 ) + 0.4 * sin( t * ${glslWave(0.53)} + s.w * 9.1 ),
+    0.5 * sin( t * ${glslWave(0.17)} + s.x * 4.1 ),
+    sin( t * ${glslWave(0.19)} + s.z * 7.7 )
   );
   // Fade in and out at the top and bottom so the wrap never pops.
   float ends = smoothstep( 0.0, 0.12, y - uBottom ) * smoothstep( 0.0, 0.12, uTop - y );
@@ -124,6 +148,7 @@ export function createParticles(bounds: TankBounds, shafts: ShaftUniforms): Part
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(layout.positions, 3));
   geometry.setAttribute('aSeed', new THREE.BufferAttribute(layout.seeds, 4));
+  geometry.setAttribute('aLaps', new THREE.BufferAttribute(layout.laps, 1));
   const uniforms = {
     ...shafts,
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
@@ -139,7 +164,7 @@ export function createParticles(bounds: TankBounds, shafts: ShaftUniforms): Part
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
-    vertexShader: VERTEX,
+    vertexShader: SPECK_VERTEX,
     fragmentShader: FRAGMENT,
     transparent: true,
     blending: THREE.AdditiveBlending,
@@ -156,7 +181,7 @@ export function createParticles(bounds: TankBounds, shafts: ShaftUniforms): Part
       const count = particles.enabled ? Math.round(Math.min(particles.count, MAX_SPECKS)) : 0;
       geometry.setDrawRange(0, count);
       points.visible = count > 0;
-      uniforms.uTime.value = timeSec % 100_000;
+      uniforms.uTime.value = loopTime(timeSec);
       uniforms.uPixelRatio.value = pixelRatio;
       uniforms.uBrightness.value = SPECK_LIGHT * particles.brightness * lighting.particles;
     },

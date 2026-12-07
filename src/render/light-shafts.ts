@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TankBounds } from '../sim/world';
 import type { ArtTuning } from './art-tuning';
 import type { Lighting } from './lighting';
+import { glslWave, loopTime } from './loop-time';
 
 /**
  * Faint beams slanting down from the surface (the owner's Q6): a few camera-facing ribbons,
@@ -36,6 +37,7 @@ export interface ShaftUniforms {
   /** Length (sim units) from the surface to the sand along the beams. */
   uShaftLength: { value: number };
   uShaftSurfaceY: { value: number };
+  /** Render time wrapped into one loop (loop-time.ts); every rate using it loops too. */
   uShaftTime: { value: number };
   /** 0 when there are no beams. */
   uShaftStrength: { value: number };
@@ -55,7 +57,7 @@ uniform float uShaftStrength;
 
 vec3 shaftTop( vec4 s ) {
   // The beams wander slowly, as the ripples above them move.
-  return vec3( s.x + 0.05 * sin( uShaftTime * 0.13 + s.w * 6.3 ), uShaftSurfaceY, s.y );
+  return vec3( s.x + 0.05 * sin( uShaftTime * ${glslWave(0.13)} + s.w * 6.3 ), uShaftSurfaceY, s.y );
 }
 float shaftWidth( vec4 s, float along ) {
   return s.z * ( 1.0 + 0.7 * along );
@@ -64,7 +66,7 @@ float shaftFade( float along ) {
   return smoothstep( 0.0, 0.07, along ) * ( 1.0 - smoothstep( 0.45, 1.0, along ) ) * exp( -0.8 * along );
 }
 float shaftFlicker( vec4 s ) {
-  return 0.75 + 0.25 * sin( uShaftTime * 0.41 + s.w * 17.0 ) * sin( uShaftTime * 0.17 + s.w * 5.0 );
+  return 0.75 + 0.25 * sin( uShaftTime * ${glslWave(0.41)} + s.w * 17.0 ) * sin( uShaftTime * ${glslWave(0.17)} + s.w * 5.0 );
 }
 // Beam light (0 to about 1) at a point in the water, summed over the beams.
 float shaftLight( vec3 p ) {
@@ -100,7 +102,7 @@ void main() {
   gl_Position = projectionMatrix * view;
 }`;
 
-const FRAGMENT = /* glsl */ `
+export const SHAFT_FRAGMENT = /* glsl */ `
 ${SHAFT_GLSL}
 uniform vec3 uShaftColor;
 uniform float fogNear;
@@ -112,7 +114,7 @@ void main() {
   vec4 s = vec4( 0.0, 0.0, 0.0, vSeed );
   float across = vShaft.y;
   // Soft core with faint streaks running down the beam.
-  float glow = exp( -1.4 * across * across ) * ( 0.8 + 0.2 * sin( across * 5.0 + vSeed * 11.0 + uShaftTime * 0.21 ) );
+  float glow = exp( -1.4 * across * across ) * ( 0.8 + 0.2 * sin( across * 5.0 + vSeed * 11.0 + uShaftTime * ${glslWave(0.21)} ) );
   float light = glow * shaftFade( vShaft.x ) * shaftFlicker( s ) * uShaftStrength * ${PEAK.toFixed(3)};
   // Beams further back sink into the water like everything else.
   light *= 1.0 - smoothstep( fogNear, fogFar, vDepth );
@@ -175,7 +177,7 @@ export function createLightShafts(bounds: TankBounds, floorY: number): LightShaf
       uShaftColor: { value: color },
     },
     vertexShader: VERTEX,
-    fragmentShader: FRAGMENT,
+    fragmentShader: SHAFT_FRAGMENT,
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -192,7 +194,7 @@ export function createLightShafts(bounds: TankBounds, floorY: number): LightShaf
     update(timeSec, lighting, art) {
       const strength = art.shafts.enabled ? art.shafts.strength * lighting.shaft : 0;
       uniforms.uShaftStrength.value = strength;
-      uniforms.uShaftTime.value = timeSec % 10_000;
+      uniforms.uShaftTime.value = loopTime(timeSec);
       // Written straight to the screen, so the sRGB colour goes in as is.
       const c = lighting.shaftColor;
       color.setRGB(c.r, c.g, c.b, THREE.LinearSRGBColorSpace);

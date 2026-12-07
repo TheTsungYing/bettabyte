@@ -7,6 +7,7 @@ import type { ArtTuning } from './art-tuning';
 import type { Caustics } from './caustics';
 import { releaseGeometryAfterUpload } from './geometry-release';
 import { type Lighting, type Rgb, TOP_LIGHT } from './lighting';
+import { glslDrift, glslWave } from './loop-time';
 import { grainPattern, toBytes } from './patterns';
 import { replaceOnce } from './shader';
 
@@ -217,6 +218,44 @@ function createSandMaterial(caustics: Caustics, sand: SandUniforms): THREE.MeshL
   return material;
 }
 
+/** The water surface seen from below; shares the caustics' clock and pattern. */
+export const SURFACE_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uFront;
+  uniform float uBack;
+  uniform vec4 uRipples[ ${RIPPLES} ];
+  uniform sampler2D uCausticMap;
+  uniform float uCausticTime;
+  uniform float uCausticScale;
+  varying vec3 vWorld;
+  void main() {
+    float front = smoothstep( uBack, uFront, vWorld.z );
+    // The waves that focus the caustics, seen from below: two copies of the light network
+    // drifting apart and bent by slow swells, so the sheet ripples instead of tiling. Every rate
+    // loops with the caustics' clock (loop-time.ts).
+    vec2 p = vWorld.xz * uCausticScale;
+    float t = uCausticTime;
+    vec2 bend = vec2( sin( p.y * 7.0 + t * ${glslWave(0.5)} ), sin( p.x * 6.0 - t * ${glslWave(0.45)} ) ) * 0.03;
+    float a = texture2D( uCausticMap, p + bend + vec2( ${glslDrift(0.013)}, ${glslDrift(0.004)} ) * t ).r;
+    float b = texture2D( uCausticMap, mat2( 0.8, -0.6, 0.6, 0.8 ) * p * 0.63 - bend + vec2( -${glslDrift(0.006)}, ${glslDrift(0.011)} ) * t ).r;
+    float shimmer = clamp( a + 0.6 * b, 0.0, 1.0 );
+    float ring = 0.0;
+    for ( int i = 0; i < ${RIPPLES}; i++ ) {
+      vec4 r = uRipples[ i ];
+      float d = length( vWorld.xz - r.xy );
+      float edge = r.z * ${RIPPLE_SPEED.toFixed(3)};
+      float band = exp( -pow( ( d - edge ) / 0.012, 2.0 ) );
+      ring += band * r.w * ( 1.0 - smoothstep( 0.0, ${RIPPLE_SEC.toFixed(2)}, r.z ) );
+    }
+    float meniscus = smoothstep( uFront - 0.03, uFront, vWorld.z );
+    float alpha = 0.08 + 0.22 * front + 0.1 * shimmer * front + 0.35 * meniscus + 0.6 * ring;
+    // Gone well before the far edge, which would otherwise draw a line across the water.
+    alpha *= smoothstep( uBack, uBack * 0.45, vWorld.z );
+    vec3 color = uColor * ( 0.75 + 0.45 * shimmer + 0.5 * meniscus + 0.8 * ring );
+    gl_FragColor = vec4( color, clamp( alpha, 0.0, 0.85 ) );
+  }
+`;
+
 /**
  * The underside of the water surface, seen from just below: a faint sheet rippling with the same
  * light network the caustics cast, brightest along the front edge where it meets the glass, with
@@ -248,41 +287,7 @@ function createSurface(
         gl_Position = projectionMatrix * viewMatrix * world;
       }
     `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColor;
-      uniform float uFront;
-      uniform float uBack;
-      uniform vec4 uRipples[ ${RIPPLES} ];
-      uniform sampler2D uCausticMap;
-      uniform float uCausticTime;
-      uniform float uCausticScale;
-      varying vec3 vWorld;
-      void main() {
-        float front = smoothstep( uBack, uFront, vWorld.z );
-        // The waves that focus the caustics, seen from below: two copies of the light network
-        // drifting apart and bent by slow swells, so the sheet ripples instead of tiling.
-        vec2 p = vWorld.xz * uCausticScale;
-        float t = uCausticTime;
-        vec2 bend = vec2( sin( p.y * 7.0 + t * 0.5 ), sin( p.x * 6.0 - t * 0.45 ) ) * 0.03;
-        float a = texture2D( uCausticMap, p + bend + vec2( 0.013, 0.004 ) * t ).r;
-        float b = texture2D( uCausticMap, mat2( 0.8, -0.6, 0.6, 0.8 ) * p * 0.63 - bend + vec2( -0.006, 0.011 ) * t ).r;
-        float shimmer = clamp( a + 0.6 * b, 0.0, 1.0 );
-        float ring = 0.0;
-        for ( int i = 0; i < ${RIPPLES}; i++ ) {
-          vec4 r = uRipples[ i ];
-          float d = length( vWorld.xz - r.xy );
-          float edge = r.z * ${RIPPLE_SPEED.toFixed(3)};
-          float band = exp( -pow( ( d - edge ) / 0.012, 2.0 ) );
-          ring += band * r.w * ( 1.0 - smoothstep( 0.0, ${RIPPLE_SEC.toFixed(2)}, r.z ) );
-        }
-        float meniscus = smoothstep( uFront - 0.03, uFront, vWorld.z );
-        float alpha = 0.08 + 0.22 * front + 0.1 * shimmer * front + 0.35 * meniscus + 0.6 * ring;
-        // Gone well before the far edge, which would otherwise draw a line across the water.
-        alpha *= smoothstep( uBack, uBack * 0.45, vWorld.z );
-        vec3 color = uColor * ( 0.75 + 0.45 * shimmer + 0.5 * meniscus + 0.8 * ring );
-        gl_FragColor = vec4( color, clamp( alpha, 0.0, 0.85 ) );
-      }
-    `,
+    fragmentShader: SURFACE_FRAGMENT,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
