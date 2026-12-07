@@ -1,4 +1,4 @@
-import type { MemoryStatus } from '../platform/memory-store';
+import type { MemorySource, MemoryStatus } from '../platform/memory-store';
 import type { SeedInfo } from '../platform/seed';
 import { SCORED_BEHAVIORS } from '../sim/behaviors';
 import { minuteOfDay } from '../sim/daylight';
@@ -264,16 +264,19 @@ const ROUTINE_LEVELS = ' .:-=+*#';
 /** A smoothed slot this strong fills the strip (twice the habit threshold). */
 const ROUTINE_FULL = 3.8;
 
+function describeMemorySource(source: MemorySource): string {
+  switch (source.kind) {
+    case 'restored':
+      return `restored ${stampText(source.savedClock)} (+${(source.gapSec / 3600).toFixed(1)} h)`;
+    case 'none':
+      return 'fresh start (no save found)';
+    case 'unreadable':
+      return source.backedUp ? '存檔讀不回來，已備份' : '存檔讀不回來，備份失敗';
+  }
+}
+
 export function formatMemoryStatus(status: MemoryStatus): string {
-  const { source } = status;
-  const from =
-    source.kind === 'restored'
-      ? `restored ${stampText(source.savedClock)} (+${(source.gapSec / 3600).toFixed(1)} h)`
-      : source.kind === 'none'
-        ? 'fresh start (no save found)'
-        : source.backedUp
-          ? '存檔讀不回來，已備份'
-          : '存檔讀不回來，備份失敗';
+  const from = describeMemorySource(status.source);
   const saved =
     status.savedClock === null ? 'not saved yet' : `saved ${stampText(status.savedClock)}`;
   return `${from}  ${saved}${status.failing ? '  SAVE FAILING' : ''}`;
