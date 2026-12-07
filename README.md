@@ -20,7 +20,7 @@ All six phases of the [roadmap](docs/roadmap.md) are done (`v0.5.0`): the fish s
 - Light from the surface: caustics on the sand, plants and fish, soft light shafts and drifting specks; warm gold at dawn and dusk, faint blue moonlight at night
 - Senses: a field of view with a rear blind spot, a lateral line (the fish is startled by fast mouse movement behind it), and a memory of where the cursor was last seen
 - Needs and moods: hunger, energy, fear, curiosity and trust, plus a day/night cycle and sleep
-- Betta habits: surfacing for air, resting on leaves, flaring at its reflection, building bubble nests, and a begging dance at feeding time
+- Betta habits: surfacing for air, resting on leaves, building bubble nests, and a begging dance at feeding time
 - Interaction: the fish can follow, investigate or flee the cursor; click the water surface to feed it, or tap the glass
 - A personality that adapts over days: trust, habituation, and learning your feeding times and favourite spots
 - Lightweight: a 10 Hz AI tick, an adaptive frame rate (20/30/60 fps), and automatic pausing while a fullscreen app is running
